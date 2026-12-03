@@ -1,5 +1,6 @@
 .env
 node_modules/
+.pnpm-store/
 .next/
 dist/
 target/
@@ -15,4 +16,5 @@ test-results/
 *.key
 *.pem
 *.jsonl
+*.tsbuildinfo
 services/**/fixtures/*.json
