@@ -1,0 +1,8 @@
+[package]
+name = "cashout-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[[bin]]
+name = "cashout-worker"
+path = "src/main.rs"
