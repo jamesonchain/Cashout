@@ -1,0 +1,5 @@
+CREATE TABLE tokens (mint TEXT PRIMARY KEY, network TEXT NOT NULL, symbol TEXT NOT NULL, name TEXT NOT NULL, decimals SMALLINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE TABLE pool_snapshots (id BIGSERIAL PRIMARY KEY, mint TEXT NOT NULL REFERENCES tokens(mint), pool_address TEXT NOT NULL, reserve_usd NUMERIC(38,18) NOT NULL, price_usd NUMERIC(38,18), volume_24h_usd NUMERIC(38,18), captured_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE liquidity_events (id TEXT PRIMARY KEY, pool_address TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('add','remove')), volume_usd NUMERIC(38,18), block_timestamp TIMESTAMPTZ NOT NULL);
+CREATE TABLE accuracy_samples (id BIGSERIAL PRIMARY KEY, mint TEXT NOT NULL, size_usd NUMERIC(38,18) NOT NULL, predicted_exit_usd NUMERIC(38,18) NOT NULL, quoted_exit_usd NUMERIC(38,18) NOT NULL, error_bps INTEGER NOT NULL, snapshot_at TIMESTAMPTZ NOT NULL, quote_at TIMESTAMPTZ NOT NULL);
+CREATE TABLE registry_updates (id BIGSERIAL PRIMARY KEY, mint TEXT NOT NULL, signature TEXT NOT NULL, slot BIGINT NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
