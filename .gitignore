@@ -18,3 +18,4 @@ test-results/
 *.jsonl
 *.tsbuildinfo
 services/**/fixtures/*.json
+crates/**/proptest-regressions/
