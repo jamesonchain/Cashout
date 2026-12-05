@@ -9,4 +9,10 @@ Done: official CoinGecko endpoint contracts verified, one real Solana token info
 
 Next: build the exit engine from these typed snapshots and document the estimate formulas.
 
+## Stage 2
+
+Done: constant product and effective depth models, 200 slice routing, stuck value limit, clean exit limit, reconciled three line deductions, 40 point exit curve, slow exit estimate, confidence score, risk flags, property tests, and methodology with known limits.
+
+Next: add the daily Jupiter calibration job and accuracy metrics.
+
 Decision: keep the web app dependency light in the first commit. Heavy visualization and motion packages will be added with the product pages that need them.
