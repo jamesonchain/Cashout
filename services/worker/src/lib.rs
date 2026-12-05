@@ -1,0 +1,157 @@
+//! Jupiter quote and accuracy primitives used by the calibration worker.
+
+use reqwest::Client;
+use serde::Deserialize;
+
+pub const JUPITER_QUOTE_URL: &str = "https://api.jup.ag/swap/v1/quote";
+
+#[derive(Debug, Deserialize)]
+pub struct QuoteResponse {
+    #[serde(rename = "inputMint")]
+    pub input_mint: String,
+    #[serde(rename = "inAmount")]
+    pub in_amount: String,
+    #[serde(rename = "outputMint")]
+    pub output_mint: String,
+    #[serde(rename = "outAmount")]
+    pub out_amount: String,
+    #[serde(rename = "priceImpactPct")]
+    pub price_impact_pct: String,
+}
+
+#[derive(Clone)]
+pub struct JupiterClient {
+    client: Client,
+    api_key: String,
+    base_url: String,
+}
+
+impl JupiterClient {
+    pub fn new(api_key: impl Into<String>) -> Self {
+        Self {
+            client: Client::new(),
+            api_key: api_key.into(),
+            base_url: JUPITER_QUOTE_URL.to_owned(),
+        }
+    }
+    pub async fn quote(
+        &self,
+        input_mint: &str,
+        output_mint: &str,
+        raw_amount: u64,
+    ) -> Result<QuoteResponse, QuoteError> {
+        if input_mint.is_empty() || output_mint.is_empty() || raw_amount == 0 {
+            return Err(QuoteError::InvalidInput);
+        }
+        self.client
+            .get(&self.base_url)
+            .header("x-api-key", &self.api_key)
+            .query(&[
+                ("inputMint", input_mint),
+                ("outputMint", output_mint),
+                ("amount", &raw_amount.to_string()),
+                ("slippageBps", "50"),
+                ("restrictIntermediateTokens", "true"),
+                ("instructionVersion", "V2"),
+            ])
+            .send()
+            .await
+            .map_err(|error| QuoteError::Transport(error.to_string()))?
+            .error_for_status()
+            .map_err(|error| QuoteError::Transport(error.to_string()))?
+            .json()
+            .await
+            .map_err(|error| QuoteError::Decode(error.to_string()))
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum QuoteError {
+    InvalidInput,
+    Transport(String),
+    Decode(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccuracySample {
+    pub size_usd: f64,
+    pub predicted_exit_usd: f64,
+    pub quoted_exit_usd: f64,
+    pub snapshot_age_seconds: f64,
+    pub dex: String,
+}
+
+impl AccuracySample {
+    pub fn error_bps(&self) -> f64 {
+        if self.quoted_exit_usd <= 0.0 {
+            return 0.0;
+        }
+        ((self.predicted_exit_usd - self.quoted_exit_usd).abs() / self.quoted_exit_usd * 10_000.0)
+            .max(0.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccuracySummary {
+    pub count: usize,
+    pub median_abs_error_bps: f64,
+    pub p90_abs_error_bps: f64,
+}
+
+pub fn summarize(samples: &[AccuracySample]) -> AccuracySummary {
+    let mut errors: Vec<f64> = samples.iter().map(AccuracySample::error_bps).collect();
+    errors.sort_by(f64::total_cmp);
+    if errors.is_empty() {
+        return AccuracySummary {
+            count: 0,
+            median_abs_error_bps: 0.0,
+            p90_abs_error_bps: 0.0,
+        };
+    }
+    AccuracySummary {
+        count: errors.len(),
+        median_abs_error_bps: errors[errors.len() / 2],
+        p90_abs_error_bps: errors[((errors.len() - 1) * 90) / 100],
+    }
+}
+
+pub fn update_depth_multiplier(previous: f64, observed_ratio: f64) -> f64 {
+    let target = observed_ratio.clamp(0.5, 6.0);
+    (previous * 0.8 + target * 0.2).clamp(0.5, 6.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn computes_error_in_basis_points() {
+        let sample = AccuracySample {
+            size_usd: 100.0,
+            predicted_exit_usd: 99.0,
+            quoted_exit_usd: 100.0,
+            snapshot_age_seconds: 2.0,
+            dex: "Meteora DLMM".to_owned(),
+        };
+        assert_eq!(sample.error_bps(), 100.0);
+    }
+    #[test]
+    fn summarizes_median_and_p90() {
+        let samples = (1..=10)
+            .map(|value| AccuracySample {
+                size_usd: 100.0,
+                predicted_exit_usd: 100.0 + value as f64,
+                quoted_exit_usd: 100.0,
+                snapshot_age_seconds: 1.0,
+                dex: "Raydium".to_owned(),
+            })
+            .collect::<Vec<_>>();
+        let summary = summarize(&samples);
+        assert_eq!(summary.count, 10);
+        assert!(summary.p90_abs_error_bps >= summary.median_abs_error_bps);
+    }
+    #[test]
+    fn multiplier_is_guarded() {
+        assert_eq!(update_depth_multiplier(1.0, 100.0), 2.0);
+        assert_eq!(update_depth_multiplier(1.0, 0.0), 0.9);
+    }
+}

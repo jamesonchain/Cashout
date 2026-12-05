@@ -15,4 +15,10 @@ Done: constant product and effective depth models, 200 slice routing, stuck valu
 
 Next: add the daily Jupiter calibration job and accuracy metrics.
 
+## Stage 3 in progress
+
+Done: official Jupiter quote contract verified, typed quote client at the current V1 endpoint, raw amount and API key handling, basis point error calculation, median and p90 summaries, and guarded depth multiplier smoothing with tests.
+
+Next: connect the worker to CoinGecko megafilter sampling, fresh uncached snapshots, 15 second snapshot to quote rejection, persistence, and API exposure.
+
 Decision: keep the web app dependency light in the first commit. Heavy visualization and motion packages will be added with the product pages that need them.
