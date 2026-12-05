@@ -86,7 +86,7 @@ fn pool_depth(pool: &PoolSnapshot) -> f64 {
     (pool.reserve_usd / 2.0 * pool.effective_depth_factor.clamp(0.5, 6.0)).max(0.0)
 }
 
-fn pool_output(pool: &PoolSnapshot, amount: f64, spot: f64, with_fee: bool) -> f64 {
+fn pool_output(pool: &PoolSnapshot, amount: f64, _spot: f64, with_fee: bool) -> f64 {
     let depth = pool_depth(pool);
     if depth <= 0.0 || amount <= 0.0 {
         return 0.0;
@@ -96,7 +96,7 @@ fn pool_output(pool: &PoolSnapshot, amount: f64, spot: f64, with_fee: bool) -> f
     } else {
         0.0
     };
-    spot * depth * amount * (1.0 - fee) / (depth + amount * (1.0 - fee))
+    depth * amount * (1.0 - fee) / (depth + amount * (1.0 - fee))
 }
 
 fn route(pools: &[PoolSnapshot], amount: f64, spot: f64) -> RouteOutput {

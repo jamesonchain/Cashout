@@ -1,7 +1,8 @@
 //! Jupiter quote and accuracy primitives used by the calibration worker.
 
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::Deserialize;
+use std::time::Duration;
 
 pub const JUPITER_QUOTE_URL: &str = "https://api.jup.ag/swap/v1/quote";
 
@@ -17,6 +18,21 @@ pub struct QuoteResponse {
     pub out_amount: String,
     #[serde(rename = "priceImpactPct")]
     pub price_impact_pct: String,
+    #[serde(rename = "routePlan", default)]
+    pub route_plan: Vec<RoutePlanEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RoutePlanEntry {
+    #[serde(rename = "swapInfo")]
+    pub swap_info: SwapInfo,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SwapInfo {
+    pub label: Option<String>,
+    #[serde(rename = "ammKey")]
+    pub amm_key: String,
 }
 
 #[derive(Clone)]
@@ -43,25 +59,35 @@ impl JupiterClient {
         if input_mint.is_empty() || output_mint.is_empty() || raw_amount == 0 {
             return Err(QuoteError::InvalidInput);
         }
-        self.client
-            .get(&self.base_url)
-            .header("x-api-key", &self.api_key)
-            .query(&[
-                ("inputMint", input_mint),
-                ("outputMint", output_mint),
-                ("amount", &raw_amount.to_string()),
-                ("slippageBps", "50"),
-                ("restrictIntermediateTokens", "true"),
-                ("instructionVersion", "V2"),
-            ])
-            .send()
-            .await
-            .map_err(|error| QuoteError::Transport(error.to_string()))?
-            .error_for_status()
-            .map_err(|error| QuoteError::Transport(error.to_string()))?
-            .json()
-            .await
-            .map_err(|error| QuoteError::Decode(error.to_string()))
+        for attempt in 0..3_u64 {
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let response = self
+                .client
+                .get(&self.base_url)
+                .header("x-api-key", &self.api_key)
+                .query(&[
+                    ("inputMint", input_mint),
+                    ("outputMint", output_mint),
+                    ("amount", &raw_amount.to_string()),
+                    ("slippageBps", "50"),
+                    ("restrictIntermediateTokens", "true"),
+                    ("instructionVersion", "V2"),
+                ])
+                .send()
+                .await
+                .map_err(|error| QuoteError::Transport(error.to_string()))?;
+            if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                tokio::time::sleep(Duration::from_secs(attempt + 1)).await;
+                continue;
+            }
+            return response
+                .error_for_status()
+                .map_err(|error| QuoteError::Transport(error.to_string()))?
+                .json()
+                .await
+                .map_err(|error| QuoteError::Decode(error.to_string()));
+        }
+        Err(QuoteError::RateLimited)
     }
 }
 
@@ -70,6 +96,7 @@ pub enum QuoteError {
     InvalidInput,
     Transport(String),
     Decode(String),
+    RateLimited,
 }
 
 #[derive(Debug, Clone, PartialEq)]
