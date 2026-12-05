@@ -25,10 +25,10 @@ Worst tokens by maximum size error: the-callooor 7347 bps, delia 3704 bps, dacit
 
 Next: build the public API's remaining token, wallet, discovery, and registry endpoints.
 
-## Stage 4 in progress
+## Stage 4
 
-Done: Axum API service with structured errors, strict base58 Solana mint validation, bounded `size_usd` validation, live `/v1/token/{mint}/exit`, `/v1/token/{mint}/curve`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry`, `/healthz`, and `/docs` routes. The token exit route was smoke tested against live CoinGecko pool data.
+Done: Axum API service with structured errors, strict base58 Solana key validation, bounded `size_usd` validation, live `/v1/token/{mint}/exit`, `/v1/token/{mint}/curve`, `/v1/token/{mint}/stream`, `/v1/wallet/{address}`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry`, `/healthz`, and `/docs` routes. Token exit was smoke tested against live CoinGecko pool data. The token stream polls CoinGecko every five seconds and emits only upstream data. Requests have a per IP 120 per minute limit and structured tracing logs. The wallet route validates the address and returns an explicit Stage 5 not implemented response so no holdings are fabricated.
 
-Next: add wallet payslip reads, richer discovery data, WebSocket token updates, and request rate limiting.
+Next: implement the Stage 5 Helius DAS wallet payslip and replace the wallet boundary response with real holdings.
 
 Decision: keep the web app dependency light in the first commit. Heavy visualization and motion packages will be added with the product pages that need them.
