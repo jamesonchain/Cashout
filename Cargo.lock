@@ -170,6 +170,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bs58"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c95ee6bba9d950218b6cc910cf62bc9e0a171d0f4537e3627b0f54d08549b188"
+
+[[package]]
 name = "bumpalo"
 version = "3.20.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -192,6 +198,9 @@ name = "cashout-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "bs58",
+ "cashout-coingecko",
+ "cashout-engine",
  "dotenvy",
  "serde",
  "serde_json",

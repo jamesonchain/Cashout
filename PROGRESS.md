@@ -25,4 +25,10 @@ Worst tokens by maximum size error: the-callooor 7347 bps, delia 3704 bps, dacit
 
 Next: build the public API's remaining token, wallet, discovery, and registry endpoints.
 
+## Stage 4 in progress
+
+Done: Axum API service with structured errors, strict base58 Solana mint validation, bounded `size_usd` validation, live `/v1/token/{mint}/exit`, `/v1/token/{mint}/curve`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry`, `/healthz`, and `/docs` routes. The token exit route was smoke tested against live CoinGecko pool data.
+
+Next: add wallet payslip reads, richer discovery data, WebSocket token updates, and request rate limiting.
+
 Decision: keep the web app dependency light in the first commit. Heavy visualization and motion packages will be added with the product pages that need them.
