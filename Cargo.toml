@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/engine", "crates/coingecko", "services/api", "services/worker"]
+exclude = ["programs/depth_registry"]
 resolver = "2"
 [workspace.package]
 version = "0.1.0"
@@ -7,3 +8,6 @@ edition = "2024"
 license = "MIT"
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.release]
+overflow-checks = true

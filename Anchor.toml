@@ -1,0 +1,22 @@
+[toolchain]
+package_manager = "pnpm"
+
+[features]
+seeds = true
+skip-lint = false
+
+[programs.localnet]
+depth_registry = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ"
+
+[programs.devnet]
+depth_registry = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ"
+
+[registry]
+url = "https://api.apr.dev"
+
+[provider]
+cluster = "Localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "pnpm exec ts-mocha -p ./tsconfig.json -t 1000000 tests/**/*.ts"

@@ -56,3 +56,11 @@ Done: added live API driven `/wallet/[address]`, `/token/[mint]`, and `/accuracy
 Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`, and `git diff --check`. The production build renders the home, wallet, token, accuracy, developers, about, and two dynamic Open Graph routes. Next still reports the existing parent lockfile workspace root warning.
 
 Next: polish the full product, add browser smoke tests, and run the accessibility and performance pass.
+
+## Stage 8 in progress
+
+Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth` PDAs seeded by `depth` and mint, authority only `upsert_depth`, bounded confidence and haircut validation, version increments, and `DepthUpdated` events. Added the generated Anchor IDL through the verified build, a TypeScript SDK with PDA derivation and safe account decoding, and a real Anchor integration test that asserts unauthorized updates are rejected.
+
+Verification: Anchor build passed, SDK TypeScript check passed, web checks passed, and the Rust workspace tests and clippy passed. The integration test is written and typechecked, but the local validator did not load the program account in this environment, so the runtime test currently fails before instruction execution with “program may not be used for executing instructions.” No devnet deployment or transaction was attempted.
+
+Next: add the keeper transaction loop and registry page, then rerun the Anchor integration test with a working local validator before any devnet deployment.

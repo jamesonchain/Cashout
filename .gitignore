@@ -12,6 +12,7 @@ target/
 *.log
 coverage/
 test-results/
+test-ledger/
 .DS_Store
 *.key
 *.pem
