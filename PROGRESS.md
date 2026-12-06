@@ -27,8 +27,16 @@ Next: build the public API's remaining token, wallet, discovery, and registry en
 
 ## Stage 4
 
-Done: Axum API service with structured errors, strict base58 Solana key validation, bounded `size_usd` validation, live `/v1/token/{mint}/exit`, `/v1/token/{mint}/curve`, `/v1/token/{mint}/stream`, `/v1/wallet/{address}`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry`, `/healthz`, and `/docs` routes. Token exit was smoke tested against live CoinGecko pool data. The token stream polls CoinGecko every five seconds and emits only upstream data. Requests have a per IP 120 per minute limit and structured tracing logs. The wallet route validates the address and returns an explicit Stage 5 not implemented response so no holdings are fabricated.
+Done: Axum API service with structured errors, strict base58 Solana key validation, bounded `size_usd` validation, live `/v1/token/{mint}/exit`, `/v1/token/{mint}/curve`, `/v1/token/{mint}/stream`, `/v1/wallet/{address}`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry`, `/healthz`, and `/docs` routes. Token exit was smoke tested against live CoinGecko pool data. The token stream polls CoinGecko every five seconds and emits only upstream data. Requests have a per IP 120 per minute limit and structured tracing logs.
 
-Next: implement the Stage 5 Helius DAS wallet payslip and replace the wallet boundary response with real holdings.
+Next: build the wallet and token product pages.
 
 Decision: keep the web app dependency light in the first commit. Heavy visualization and motion packages will be added with the product pages that need them.
+
+## Stage 5
+
+Done: `/v1/wallet/{address}` now validates a Solana public key, reads fungible holdings through Helius DAS with pagination, falls back to standard Solana RPC, and adds native SOL from `getBalance`. Prices are fetched from CoinGecko's documented multi-token endpoint in batches of 30. Dust below 1 USD is excluded and counted. CoinGecko misses are returned as explicit `unpriced` positions with zero paper value. SOL, USDC, and USDT follow the product rule of zero haircut. Other priced positions use the exit engine, and the response includes paper total, take-home total, three deduction categories, per-token breakdown, and the three largest haircut positions.
+
+Tests cover DAS fungible asset parsing, NFT exclusion, wallet key validation, the full Rust workspace, clippy, and the web checks. Helius is optional at runtime: set `HELIUS_API_KEY` for DAS coverage; the fallback is standard RPC and currently covers the SPL Token program.
+
+Next: build the wallet and token product pages.

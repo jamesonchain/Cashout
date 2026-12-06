@@ -271,6 +271,28 @@ impl CoinGeckoClient {
         )
         .await
     }
+    /// Fetch token prices and market data in documented batches of at most 30 addresses.
+    pub async fn tokens_multi(
+        &self,
+        network: &str,
+        addresses: &[String],
+    ) -> Result<Vec<Resource<TokenAttributes>>, ClientError> {
+        let mut result = Vec::new();
+        for batch in addresses.chunks(30) {
+            if batch.is_empty() {
+                continue;
+            }
+            let joined = batch.join(",");
+            let response: ApiListResponse<Resource<TokenAttributes>> = self
+                .get_json(
+                    &format!("/onchain/networks/{network}/tokens/multi/{joined}"),
+                    TOKEN_TTL_SECONDS,
+                )
+                .await?;
+            result.extend(response.data);
+        }
+        Ok(result)
+    }
     pub async fn token_info(
         &self,
         network: &str,

@@ -215,6 +215,7 @@ dependencies = [
  "cashout-engine",
  "dotenvy",
  "futures-util",
+ "reqwest",
  "serde",
  "serde_json",
  "sqlx",

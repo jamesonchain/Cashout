@@ -26,6 +26,9 @@ use tracing::info;
 struct AppState {
     db: PgPool,
     coingecko: CoinGeckoClient,
+    http: reqwest::Client,
+    helius_api_key: Option<String>,
+    solana_rpc_url: String,
 }
 type RateLimiter = Arc<Mutex<HashMap<IpAddr, RateWindow>>>;
 struct RateWindow {
@@ -57,13 +60,6 @@ impl ApiError {
             message: message.into(),
         }
     }
-    fn not_implemented(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::NOT_IMPLEMENTED,
-            code,
-            message: message.into(),
-        }
-    }
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
@@ -82,7 +78,7 @@ impl IntoResponse for ApiError {
 struct SizeQuery {
     size_usd: Option<f64>,
 }
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct DeductionsResponse {
     stuck_usd: f64,
     fees_usd: f64,
@@ -125,6 +121,47 @@ struct RiskFlagsResponse {
     freeze_authority_active: bool,
     tokenized_stock: bool,
 }
+
+#[derive(Debug, Clone, Serialize)]
+struct WalletTokenResponse {
+    mint: String,
+    symbol: Option<String>,
+    name: Option<String>,
+    amount: f64,
+    decimals: u8,
+    paper_usd: f64,
+    take_home_usd: f64,
+    haircut_usd: f64,
+    stuck_usd: f64,
+    fees_usd: f64,
+    price_impact_usd: f64,
+    status: &'static str,
+}
+#[derive(Debug, Serialize)]
+struct WalletResponse {
+    address: String,
+    paper_total_usd: f64,
+    take_home_total_usd: f64,
+    deductions: DeductionsResponse,
+    dust_count: usize,
+    unpriced_count: usize,
+    trapped_positions: Vec<WalletTokenResponse>,
+    tokens: Vec<WalletTokenResponse>,
+    source: &'static str,
+}
+
+#[derive(Debug, Clone)]
+struct WalletHolding {
+    mint: String,
+    amount: f64,
+    decimals: u8,
+    symbol: Option<String>,
+    name: Option<String>,
+}
+
+const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
+const USDC_MINT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const USDT_MINT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 
 #[derive(FromRow)]
 struct ErrorRow {
@@ -325,14 +362,327 @@ async fn token_curve(
         points: result.curve,
     }))
 }
+
+fn json_string(value: Option<&serde_json::Value>) -> Option<String> {
+    value.and_then(|item| item.as_str().map(ToOwned::to_owned))
+}
+
+fn parse_das_assets(body: &serde_json::Value) -> Vec<WalletHolding> {
+    body.get("items")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|asset| {
+            asset
+                .get("interface")
+                .and_then(serde_json::Value::as_str)
+                .map(|interface| interface.contains("Fungible"))
+                .unwrap_or(false)
+        })
+        .filter_map(|asset| {
+            let id = asset.get("id").and_then(serde_json::Value::as_str)?;
+            let token_info = asset.get("token_info")?;
+            let decimals = token_info
+                .get("decimals")
+                .and_then(serde_json::Value::as_u64)?
+                .try_into()
+                .ok()?;
+            let raw_balance = token_info
+                .get("balance")
+                .and_then(serde_json::Value::as_u64)?;
+            let scale = 10_f64.powi(i32::from(decimals));
+            Some(WalletHolding {
+                mint: id.to_owned(),
+                amount: raw_balance as f64 / scale,
+                decimals,
+                symbol: json_string(token_info.get("symbol")),
+                name: json_string(
+                    asset
+                        .get("content")
+                        .and_then(|content| content.get("metadata"))
+                        .and_then(|metadata| metadata.get("name")),
+                ),
+            })
+        })
+        .filter(|holding| holding.amount.is_finite() && holding.amount > 0.0)
+        .collect()
+}
+
+fn parse_rpc_assets(body: &serde_json::Value) -> Vec<WalletHolding> {
+    body.get("result")
+        .and_then(|result| result.get("value"))
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|account| {
+            let pubkey = account.get("pubkey").and_then(serde_json::Value::as_str)?;
+            let info = account
+                .get("account")?
+                .get("data")?
+                .get("parsed")?
+                .get("info")?;
+            let token_amount = info.get("tokenAmount")?;
+            let amount = token_amount
+                .get("uiAmount")
+                .and_then(serde_json::Value::as_f64)?;
+            let decimals = token_amount
+                .get("decimals")
+                .and_then(serde_json::Value::as_u64)?
+                .try_into()
+                .ok()?;
+            let mint = info.get("mint").and_then(serde_json::Value::as_str)?;
+            let _ = pubkey;
+            Some(WalletHolding {
+                mint: mint.to_owned(),
+                amount,
+                decimals,
+                symbol: None,
+                name: None,
+            })
+        })
+        .filter(|holding| holding.amount.is_finite() && holding.amount > 0.0)
+        .collect()
+}
+
+async fn fetch_wallet_holdings(
+    state: &AppState,
+    address: &str,
+) -> Result<(Vec<WalletHolding>, &'static str), ApiError> {
+    if let Some(key) = &state.helius_api_key {
+        let mut page = 1_u64;
+        let mut holdings = Vec::new();
+        loop {
+            let body = state
+                .http
+                .post(format!("https://mainnet.helius-rpc.com/?api-key={key}"))
+                .json(&serde_json::json!({
+                    "jsonrpc": "2.0",
+                    "id": "cashout-wallet",
+                    "method": "getAssetsByOwner",
+                    "params": {
+                        "ownerAddress": address,
+                        "page": page,
+                        "limit": 1000,
+                        "displayOptions": { "showFungible": true }
+                    }
+                }))
+                .send()
+                .await
+                .map_err(|error| ApiError::internal(format!("Helius DAS request failed: {error}")))?
+                .error_for_status()
+                .map_err(|error| {
+                    ApiError::internal(format!("Helius DAS returned an error: {error}"))
+                })?
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|error| {
+                    ApiError::internal(format!("invalid Helius DAS response: {error}"))
+                })?;
+            let page_items = parse_das_assets(&body);
+            let count = page_items.len();
+            holdings.extend(page_items);
+            if count < 1000 {
+                return Ok((holdings, "Helius DAS"));
+            }
+            page = page.saturating_add(1);
+        }
+    }
+    let body = state
+        .http
+        .post(&state.solana_rpc_url)
+        .json(&serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "cashout-wallet",
+            "method": "getTokenAccountsByOwner",
+            "params": [address, { "programId": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" }, { "encoding": "jsonParsed" }]
+        }))
+        .send()
+        .await
+        .map_err(|error| ApiError::internal(format!("Solana RPC request failed: {error}")))?
+        .error_for_status()
+        .map_err(|error| ApiError::internal(format!("Solana RPC returned an error: {error}")))?
+        .json::<serde_json::Value>()
+        .await
+        .map_err(|error| ApiError::internal(format!("invalid Solana RPC response: {error}")))?;
+    Ok((parse_rpc_assets(&body), "Solana RPC"))
+}
+
+fn stable_or_sol(mint: &str) -> bool {
+    matches!(mint, SOL_MINT | USDC_MINT | USDT_MINT)
+}
+
+async fn value_wallet_holding(
+    state: &AppState,
+    holding: WalletHolding,
+    prices: &std::collections::HashMap<String, f64>,
+) -> WalletTokenResponse {
+    let spot = if stable_or_sol(&holding.mint) {
+        if matches!(holding.mint.as_str(), USDC_MINT | USDT_MINT) {
+            Some(1.0)
+        } else {
+            prices.get(SOL_MINT).copied()
+        }
+    } else {
+        prices.get(&holding.mint).copied()
+    };
+    let paper = spot
+        .filter(|price| price.is_finite() && *price > 0.0)
+        .map(|price| price * holding.amount)
+        .unwrap_or(0.0);
+    if paper <= 0.0 {
+        return WalletTokenResponse {
+            mint: holding.mint,
+            symbol: holding.symbol,
+            name: holding.name,
+            amount: holding.amount,
+            decimals: holding.decimals,
+            paper_usd: 0.0,
+            take_home_usd: 0.0,
+            haircut_usd: 0.0,
+            stuck_usd: 0.0,
+            fees_usd: 0.0,
+            price_impact_usd: 0.0,
+            status: "unpriced",
+        };
+    }
+    if stable_or_sol(&holding.mint) {
+        return WalletTokenResponse {
+            mint: holding.mint,
+            symbol: holding.symbol,
+            name: holding.name,
+            amount: holding.amount,
+            decimals: holding.decimals,
+            paper_usd: paper,
+            take_home_usd: paper,
+            haircut_usd: 0.0,
+            stuck_usd: 0.0,
+            fees_usd: 0.0,
+            price_impact_usd: 0.0,
+            status: "priced",
+        };
+    }
+    match build_exit(state, &holding.mint, paper).await {
+        Ok(exit) => WalletTokenResponse {
+            mint: holding.mint,
+            symbol: holding.symbol,
+            name: holding.name,
+            amount: holding.amount,
+            decimals: holding.decimals,
+            paper_usd: paper,
+            take_home_usd: exit.exit_usd,
+            haircut_usd: (paper - exit.exit_usd).max(0.0),
+            stuck_usd: exit.deductions.stuck_usd,
+            fees_usd: exit.deductions.fees_usd,
+            price_impact_usd: exit.deductions.price_impact_usd,
+            status: "priced",
+        },
+        Err(_) => WalletTokenResponse {
+            mint: holding.mint,
+            symbol: holding.symbol,
+            name: holding.name,
+            amount: holding.amount,
+            decimals: holding.decimals,
+            paper_usd: 0.0,
+            take_home_usd: 0.0,
+            haircut_usd: 0.0,
+            stuck_usd: 0.0,
+            fees_usd: 0.0,
+            price_impact_usd: 0.0,
+            status: "unpriced",
+        },
+    }
+}
+
 async fn wallet(
     Path(address): Path<String>,
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_wallet(&address)?;
-    Err(ApiError::not_implemented(
-        "wallet_payslip_not_ready",
-        "wallet holdings will be available with the Stage 5 DAS integration",
+    let (mut holdings, source) = fetch_wallet_holdings(&state, &address).await?;
+    let balance_body = state
+        .http
+        .post(&state.solana_rpc_url)
+        .json(&serde_json::json!({ "jsonrpc": "2.0", "id": "cashout-sol", "method": "getBalance", "params": [address] }))
+        .send().await.map_err(|error| ApiError::internal(format!("Solana balance request failed: {error}")))?
+        .json::<serde_json::Value>().await.map_err(|error| ApiError::internal(format!("invalid Solana balance response: {error}")))?;
+    if let Some(lamports) = balance_body
+        .get("result")
+        .and_then(|result| result.get("value"))
+        .and_then(serde_json::Value::as_u64)
+    {
+        holdings.push(WalletHolding {
+            mint: SOL_MINT.to_owned(),
+            amount: lamports as f64 / 1_000_000_000.0,
+            decimals: 9,
+            symbol: Some("SOL".to_owned()),
+            name: Some("Solana".to_owned()),
+        });
+    }
+    let mut mints: Vec<String> = holdings
+        .iter()
+        .filter(|holding| !stable_or_sol(&holding.mint))
+        .map(|holding| holding.mint.clone())
+        .collect();
+    mints.push(SOL_MINT.to_owned());
+    mints.sort();
+    mints.dedup();
+    let priced = state
+        .coingecko
+        .tokens_multi("solana", &mints)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let prices: std::collections::HashMap<String, f64> = priced
+        .into_iter()
+        .filter_map(|token| {
+            token
+                .attributes
+                .price_usd
+                .and_then(|price| price.parse::<f64>().ok())
+                .map(|value| (token.attributes.address, value))
+        })
+        .collect();
+    let mut tokens = Vec::new();
+    let mut actual_dust = 0_usize;
+    for holding in holdings {
+        let preliminary = if stable_or_sol(&holding.mint) {
+            holding.amount
+        } else {
+            holding.amount * prices.get(&holding.mint).copied().unwrap_or(0.0)
+        };
+        let is_unpriced = !stable_or_sol(&holding.mint) && !prices.contains_key(&holding.mint);
+        if preliminary < 1.0 && !is_unpriced {
+            actual_dust += 1;
+            continue;
+        }
+        tokens.push(value_wallet_holding(&state, holding, &prices).await);
+    }
+    let unpriced_count = tokens
+        .iter()
+        .filter(|token| token.status == "unpriced")
+        .count();
+    let paper_total_usd: f64 = tokens.iter().map(|token| token.paper_usd).sum();
+    let take_home_total_usd: f64 = tokens.iter().map(|token| token.take_home_usd).sum();
+    let deductions = DeductionsResponse {
+        stuck_usd: tokens.iter().map(|token| token.stuck_usd).sum(),
+        fees_usd: tokens.iter().map(|token| token.fees_usd).sum(),
+        price_impact_usd: tokens.iter().map(|token| token.price_impact_usd).sum(),
+    };
+    let mut trapped_positions = tokens.clone();
+    trapped_positions.sort_by(|left, right| right.haircut_usd.total_cmp(&left.haircut_usd));
+    trapped_positions.truncate(3);
+    Ok(Json(
+        serde_json::to_value(WalletResponse {
+            address,
+            paper_total_usd,
+            take_home_total_usd,
+            deductions,
+            dust_count: actual_dust,
+            unpriced_count,
+            trapped_positions,
+            tokens,
+            source,
+        })
+        .map_err(|error| ApiError::internal(error.to_string()))?,
     ))
 }
 
@@ -509,6 +859,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&database_url).await?;
     let state = AppState {
         db,
+        http: reqwest::Client::new(),
+        helius_api_key: env::var("HELIUS_API_KEY")
+            .ok()
+            .filter(|value| !value.is_empty()),
+        solana_rpc_url: env::var("SOLANA_RPC_URL")
+            .unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".to_owned()),
         coingecko: CoinGeckoClient::new(cg_key)
             .with_redis(
                 &env::var("REDIS_URL").unwrap_or_else(|_| "redis://localhost:6379".to_owned()),
@@ -553,5 +909,23 @@ mod tests {
     #[test]
     fn rejects_non_solana_mints() {
         assert!(validate_mint("not-a-mint").is_err());
+    }
+    #[test]
+    fn validates_wallet_public_keys() {
+        assert!(validate_wallet(&bs58::encode([7_u8; 32]).into_string()).is_ok());
+        assert!(validate_wallet("not-a-wallet").is_err());
+    }
+    #[test]
+    fn parses_fungible_das_assets_and_ignores_nfts() {
+        let body = serde_json::json!({
+            "items": [
+                {"id": "Mint111111111111111111111111111111111111111", "interface": "FungibleToken", "token_info": {"balance": 1250000, "decimals": 6, "symbol": "USD"}},
+                {"id": "Nft1111111111111111111111111111111111111111", "interface": "V1_NFT", "token_info": {"balance": 1, "decimals": 0}}
+            ]
+        });
+        let assets = parse_das_assets(&body);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].amount, 1.25);
+        assert_eq!(assets[0].symbol.as_deref(), Some("USD"));
     }
 }
