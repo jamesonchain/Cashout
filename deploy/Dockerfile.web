@@ -1,0 +1,19 @@
+FROM node:22-bookworm AS build
+WORKDIR /app
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/web/package.json apps/web/package.json
+COPY packages/sdk/package.json packages/sdk/package.json
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm --filter @cashout/web build
+
+FROM node:22-bookworm-slim
+WORKDIR /app
+ENV NODE_ENV=production
+RUN corepack enable
+COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=build /app/apps/web ./apps/web
+COPY --from=build /app/node_modules ./node_modules
+EXPOSE 3000
+CMD ["pnpm", "--filter", "@cashout/web", "start"]

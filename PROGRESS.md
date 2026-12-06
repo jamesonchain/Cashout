@@ -72,3 +72,11 @@ Done: added brand sourced metadata, dynamic sitemap and robots routes, generated
 Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`, `pnpm --filter @cashout/web e2e`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo fmt --all -- --check`. Playwright result: 2 passed. The Next workspace root lockfile warning remains because a parent `package-lock.json` exists.
 
 Next: prepare the final README, architecture diagram, deployment files, and a deployment checklist.
+
+## Stage 10
+
+Done: replaced the minimal README with the product tour, local runbook, API table, architecture diagram, data source roles, methodology links, and deployment checklist. Added `docs/ARCHITECTURE.md`, production Dockerfiles for the API, worker, and web app, `.dockerignore`, Compose services for the full stack, Postgres and Redis health checks, and embedded API migrations so a fresh database becomes usable on startup.
+
+Verification: `cargo fmt --all`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, production web build, Playwright smoke tests with 2 passing, and `docker compose config`. The Docker daemon was not running, so image startup itself was not executed. Deployment remains manual and the README calls out the required secrets, registry initialization, devnet verification, and final secret scan.
+
+Next: handoff. Before a public launch, run `docker compose up --build`, deploy the registry to devnet after approval, mount the keeper keypair securely, and configure managed Postgres, Redis, web, API, and worker environments.

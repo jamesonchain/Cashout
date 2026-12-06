@@ -857,6 +857,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = env::var("DATABASE_URL")?;
     let cg_key = env::var("COINGECKO_API_KEY")?;
     let db = PgPool::connect(&database_url).await?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
     let state = AppState {
         db,
         http: reqwest::Client::new(),
