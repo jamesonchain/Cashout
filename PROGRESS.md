@@ -64,3 +64,11 @@ Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth
 Verification: Anchor build passed, SDK TypeScript check passed, web checks passed, Rust workspace tests, formatting, and clippy passed. The integration test is written and typechecked, but the local validator did not load the program account in this environment, so the runtime test currently fails before instruction execution with “program may not be used for executing instructions.” No devnet deployment or transaction was attempted. The Anchor generated warnings are from the installed CLI and crate version mismatch and do not fail the build.
 
 Next: run the local integration test with a working validator, then deploy to devnet only after explicit approval.
+
+## Stage 9
+
+Done: added brand sourced metadata, dynamic sitemap and robots routes, generated favicon, branded 404 and error boundaries, visible keyboard focus states, reduced motion fallbacks, Playwright browser smoke coverage for the landing, accuracy, and developers flows, and the registry route. The browser suite runs Chromium against a local Next server and does not require live API data for its smoke assertions.
+
+Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`, `pnpm --filter @cashout/web e2e`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `cargo fmt --all -- --check`. Playwright result: 2 passed. The Next workspace root lockfile warning remains because a parent `package-lock.json` exists.
+
+Next: prepare the final README, architecture diagram, deployment files, and a deployment checklist.
