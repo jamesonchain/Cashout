@@ -40,3 +40,11 @@ Done: `/v1/wallet/{address}` now validates a Solana public key, reads fungible h
 Tests cover DAS fungible asset parsing, NFT exclusion, wallet key validation, the full Rust workspace, clippy, and the web checks. Helius is optional at runtime: set `HELIUS_API_KEY` for DAS coverage; the fallback is standard RPC and currently covers the SPL Token program.
 
 Next: build the wallet and token product pages.
+
+## Stage 6
+
+Done: replaced the placeholder landing page with the Cashout design system and a responsive paper payslip experience. The page keeps the brand name and pitch in `apps/web/src/brand.ts`, reads the optional server side `DEMO_WALLET`, fetches wallet, accuracy, and discovery data from `NEXT_PUBLIC_API_URL`, and never exposes backend credentials. Added loading, empty, and error states, live accuracy proof, discovery links, keyboard friendly wallet lookup, mobile layout, reduced motion behavior, paper card hierarchy, and CoinGecko attribution in the data card and footer.
+
+Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`. The production build is 5.91 kB for the page with 108 kB first load JavaScript. Next reported a workspace root warning because a parent `package-lock.json` exists; the build itself passed.
+
+Next: build the wallet and token product pages.

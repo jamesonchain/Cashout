@@ -1,2 +1,6 @@
 import { APP_NAME, APP_PITCH } from "@/brand";
-export default function Home() { return <main className="shell"><nav className="nav"><span className="wordmark">{APP_NAME}</span><span className="nav-note">Solana exit intelligence</span></nav><section className="hero"><p className="eyebrow">A clearer way to value a bag</p><h1>{APP_PITCH}<br /><em>What it says it is worth, minus what the market will actually pay.</em></h1><div className="lookup"><input aria-label="Solana wallet address" placeholder="Paste a Solana wallet address" /><button>Check a wallet</button></div></section><section className="paper" aria-label="Product promise"><div><span className="label">PAPER VALUE</span><strong>$10,000.00</strong></div><div className="minus">−</div><div><span className="label deduction">MARKET DEDUCTIONS</span><strong className="deduction">$3,842.18</strong></div><div className="equals">=</div><div><span className="label">TAKE HOME</span><strong className="take-home">$6,157.82</strong></div></section><footer>Estimates only. Not financial advice. · Data by <a href="https://www.coingecko.com/en/api" rel="noreferrer">CoinGecko API</a></footer></main>; }
+import HomeClient from "./home-client";
+
+export default function Home() {
+  return <HomeClient appName={APP_NAME} pitch={APP_PITCH} demoWallet={process.env.DEMO_WALLET ?? ""} />;
+}
