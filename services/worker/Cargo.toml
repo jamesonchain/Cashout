@@ -5,13 +5,19 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anchor-lang = "0.32.1"
 cashout-engine = { path = "../../crates/engine" }
+chrono = "0.4"
+depth_registry = { path = "../../programs/depth_registry" }
 dotenvy = "0.15"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+solana-client = "2.2.1"
+solana-sdk = "2.2.1"
+solana-system-interface = "1.0.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres", "migrate", "macros"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 [[bin]]
 name = "cashout-worker"
 path = "src/main.rs"

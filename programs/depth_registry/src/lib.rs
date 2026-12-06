@@ -18,7 +18,10 @@ pub mod depth_registry {
 
     pub fn upsert_depth(ctx: Context<UpsertDepth>, args: UpsertDepthArgs) -> Result<()> {
         require!(args.confidence <= 100, RegistryError::InvalidConfidence);
-        require!(args.haircut_bps.iter().all(|value| *value <= 10_000), RegistryError::InvalidHaircut);
+        require!(
+            args.haircut_bps.iter().all(|value| *value <= 10_000),
+            RegistryError::InvalidHaircut
+        );
         let depth = &mut ctx.accounts.token_depth;
         depth.mint = ctx.accounts.mint.key();
         depth.updated_slot = args.updated_slot;

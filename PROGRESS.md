@@ -57,10 +57,10 @@ Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashou
 
 Next: polish the full product, add browser smoke tests, and run the accessibility and performance pass.
 
-## Stage 8 in progress
+## Stage 8
 
-Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth` PDAs seeded by `depth` and mint, authority only `upsert_depth`, bounded confidence and haircut validation, version increments, and `DepthUpdated` events. Added the generated Anchor IDL through the verified build, a TypeScript SDK with PDA derivation and safe account decoding, and a real Anchor integration test that asserts unauthorized updates are rejected.
+Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth` PDAs seeded by `depth` and mint, authority only `upsert_depth`, bounded confidence and haircut validation, version increments, and `DepthUpdated` events. Added the generated Anchor IDL through the verified build, a TypeScript SDK with PDA derivation and safe account decoding, a real Anchor integration test that asserts unauthorized updates are rejected, a fail closed Rust keeper loop, and the `/registry` page with Solscan links and token exit links. The keeper reads the top 100 current pool snapshots, computes the four registry haircuts through the engine, signs idempotent updates, and runs every five minutes only when `KEEPER_ENABLED=true`.
 
-Verification: Anchor build passed, SDK TypeScript check passed, web checks passed, and the Rust workspace tests and clippy passed. The integration test is written and typechecked, but the local validator did not load the program account in this environment, so the runtime test currently fails before instruction execution with “program may not be used for executing instructions.” No devnet deployment or transaction was attempted.
+Verification: Anchor build passed, SDK TypeScript check passed, web checks passed, Rust workspace tests, formatting, and clippy passed. The integration test is written and typechecked, but the local validator did not load the program account in this environment, so the runtime test currently fails before instruction execution with “program may not be used for executing instructions.” No devnet deployment or transaction was attempted. The Anchor generated warnings are from the installed CLI and crate version mismatch and do not fail the build.
 
-Next: add the keeper transaction loop and registry page, then rerun the Anchor integration test with a working local validator before any devnet deployment.
+Next: run the local integration test with a working validator, then deploy to devnet only after explicit approval.
