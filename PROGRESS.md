@@ -48,3 +48,11 @@ Done: replaced the placeholder landing page with the Cashout design system and a
 Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`. The production build is 5.91 kB for the page with 108 kB first load JavaScript. Next reported a workspace root warning because a parent `package-lock.json` exists; the build itself passed.
 
 Next: build the wallet and token product pages.
+
+## Stage 7
+
+Done: added live API driven `/wallet/[address]`, `/token/[mint]`, and `/accuracy` pages plus `/developers` and `/about`. Wallet and token views include loading, error, empty, and responsive states. The token view has a live size slider, deduction breakdown, clean exit, slow exit, and a curve rendered from API points. Added endpoint documentation, methodology copy, dynamic wallet and token Open Graph cards, brand sourced metadata, CoinGecko attribution, and the estimates disclaimer.
+
+Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm --filter @cashout/web build`, and `git diff --check`. The production build renders the home, wallet, token, accuracy, developers, about, and two dynamic Open Graph routes. Next still reports the existing parent lockfile workspace root warning.
+
+Next: polish the full product, add browser smoke tests, and run the accessibility and performance pass.

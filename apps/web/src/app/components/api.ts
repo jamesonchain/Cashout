@@ -1,0 +1,13 @@
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+
+export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; paper_usd: number; take_home_usd: number; haircut_usd: number; status: "priced" | "unpriced" };
+export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: { stuck_usd: number; fees_usd: number; price_impact_usd: number }; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; source: string };
+export type ExitPoint = { size_usd: number; exit_usd: number; haircut_pct: number };
+export type ExitData = { mint: string; paper_usd: number; exit_usd: number; haircut_pct: number; deductions: { stuck_usd: number; fees_usd: number; price_impact_usd: number }; max_clean_exit_usd: number; curve: ExitPoint[]; time_to_exit_hours: number; slow_exit_take_home_usd: number; confidence: number; flags: Record<string, boolean | number> };
+export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, { count: number; median_abs_error_bps: number; p90_abs_error_bps: number }>; by_dex: Record<string, { count: number; median_abs_error_bps: number; p90_abs_error_bps: number }> };
+
+export async function getApi<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`);
+  if (!response.ok) throw new Error("The data service did not return a result.");
+  return response.json() as Promise<T>;
+}
