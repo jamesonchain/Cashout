@@ -79,4 +79,12 @@ Done: replaced the minimal README with the product tour, local runbook, API tabl
 
 Verification: `cargo fmt --all`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, production web build, Playwright smoke tests with 2 passing, and `docker compose config`. The Docker daemon was not running, so image startup itself was not executed. Deployment remains manual and the README calls out the required secrets, registry initialization, devnet verification, and final secret scan.
 
-Next: handoff. Before a public launch, run `docker compose up --build`, deploy the registry to devnet after approval, mount the keeper keypair securely, and configure managed Postgres, Redis, web, API, and worker environments.
+Next: complete the stricter product page acceptance pass. Before a public launch, run `docker compose up --build`, deploy the registry to devnet after approval, mount the keeper keypair securely, and configure managed Postgres, Redis, web, API, and worker environments.
+
+## Current acceptance pass
+
+Substep A done: added the shared application shell with navigation, wallet or token address search, attribution, estimates disclaimer, API status line, and reusable animated number, skeleton, error, empty, copy, address, flag, and tooltip components. The address search validates Solana base58 shape before routing. Screenshots reviewed at 1440 and 390 pixels are saved in `docs/screenshots/substep-a-home-1440.png` and `docs/screenshots/substep-a-home-390.png`.
+
+Verification: web lint, strict typecheck, unit tests, and Playwright smoke tests passed. The shared shell visual review found no overflow or contrast issue at the requested widths.
+
+Next: finish the wallet payslip page with server fetched data and the full payslip interaction.
