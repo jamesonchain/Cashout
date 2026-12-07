@@ -933,6 +933,7 @@ name = "cashout-api"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "bs58 0.2.5",
  "cashout-coingecko",
  "cashout-engine",

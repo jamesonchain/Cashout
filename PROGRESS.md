@@ -140,3 +140,13 @@ Done: added `programs/depth_registry` to the root Cargo workspace so Anchor 1.2.
 Verification: `NO_DNA=1 anchor test` passed with 4 tests. Rust workspace tests, clippy, formatting, and SDK typecheck remain required before the devnet deployment commit.
 
 Next: deploy the program to devnet only, initialize its config with the funded keeper wallet, and verify real registry updates.
+
+## Devnet deployment and live data continuation
+
+Done: the Anchor test harness is fixed and the full runtime matrix passes. The funded keeper wallet was verified outside the repo. A deployment attempt exposed two environment issues: the installed Solana CLI and platform tools were older than the current Anchor 1.2.2 recommendation, and the devnet RPC rejected the resulting SBPF executable. The local Agave toolchain was upgraded to Solana 4.1.2, but the active `cargo-build-sbf` remains on platform tools v1.54 and the devnet program account is not present. No claim of a devnet deployment or registry account creation is made. A stale failed deploy buffer created with the default wallet was moved to `/private/tmp/cashout-depth-registry-old-buffer.json`; its original authority must reclaim it manually.
+
+Also done: the worker now ensures the config PDA exists, runs migrations, persists confirmed and failed registry attempts with status and error fields, and records confirmed signatures and slots. The API now cross checks CoinGecko authority fields with the Solana mint account through RPC. The token page renders the real stream and five second polling updates instead of discarding them.
+
+Verification: `NO_DNA=1 anchor test` passed with 4 tests before deployment work. Rust workspace tests, clippy with `-D warnings`, formatting, web lint, strict typecheck, Vitest, and `git diff --check` pass after these changes.
+
+Blocked: deploy the SBPF v3 artifact through a cluster compatible with the current platform tools, initialize config, and run the keeper against at least 50 real devnet token mints. The current database and tracked token set must also be available for that live run.

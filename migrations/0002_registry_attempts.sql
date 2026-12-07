@@ -1,0 +1,2 @@
+ALTER TABLE registry_updates ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
+ALTER TABLE registry_updates ADD COLUMN IF NOT EXISTS error TEXT;

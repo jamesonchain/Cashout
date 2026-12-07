@@ -35,6 +35,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&database_url).await?;
     let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
     let program_id = Pubkey::from_str(PROGRAM_ID)?;
+    sqlx::migrate!("../../migrations").run(&db).await?;
+    ensure_config(&rpc, payer.as_ref(), program_id)?;
     let interval = env::var("KEEPER_INTERVAL_SECONDS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
@@ -42,7 +44,24 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let updates = collect_updates(&db).await?;
         for update in updates {
-            submit_update(&rpc, payer.as_ref(), program_id, update)?;
+            let mint = update.mint.to_string();
+            match submit_update_with_retry(&rpc, payer.as_ref(), program_id, update) {
+                Ok((signature, slot)) => {
+                    sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, $2, $3, now(), 'confirmed', NULL)")
+                        .bind(mint)
+                        .bind(signature)
+                        .bind(i64::try_from(slot).unwrap_or(i64::MAX))
+                        .execute(&db)
+                        .await?;
+                }
+                Err(error) => {
+                    sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, '', 0, now(), 'failed', $2)")
+                        .bind(mint)
+                        .bind(error.to_string())
+                        .execute(&db)
+                        .await?;
+                }
+            }
         }
         tokio::time::sleep(Duration::from_secs(interval)).await;
     }
@@ -114,12 +133,44 @@ async fn collect_updates(db: &PgPool) -> Result<Vec<RegistryUpdate>, Box<dyn std
     Ok(updates)
 }
 
-fn submit_update(
+fn ensure_config(
+    rpc: &RpcClient,
+    payer: &Keypair,
+    program_id: Pubkey,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (config, _) = Pubkey::find_program_address(&[b"config"], &program_id);
+    if rpc.get_account(&config).is_ok() {
+        return Ok(());
+    }
+    let data = instruction::InitializeConfig {}.data();
+    let accounts = accounts::InitializeConfig {
+        config,
+        authority: payer.pubkey(),
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+    let instruction = Instruction {
+        program_id,
+        accounts,
+        data,
+    };
+    let blockhash = rpc.get_latest_blockhash()?;
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&payer.pubkey()),
+        &[payer],
+        blockhash,
+    );
+    rpc.send_and_confirm_transaction(&transaction)?;
+    Ok(())
+}
+
+fn submit_update_with_retry(
     rpc: &RpcClient,
     payer: &Keypair,
     program_id: Pubkey,
     update: RegistryUpdate,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(String, u64), Box<dyn std::error::Error>> {
     let (config, _) = Pubkey::find_program_address(&[b"config"], &program_id);
     let (token_depth, _) =
         Pubkey::find_program_address(&[b"depth", update.mint.as_ref()], &program_id);
@@ -153,6 +204,6 @@ fn submit_update(
         &[payer],
         blockhash,
     );
-    rpc.send_and_confirm_transaction(&transaction)?;
-    Ok(())
+    let signature = rpc.send_and_confirm_transaction(&transaction)?;
+    Ok((signature.to_string(), args.updated_slot))
 }

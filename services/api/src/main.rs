@@ -8,6 +8,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
+use base64::Engine;
 use cashout_coingecko::CoinGeckoClient;
 use cashout_engine::{ExitInput, PoolSnapshot, RiskFlags, estimate};
 use futures_util::StreamExt;
@@ -280,6 +281,58 @@ fn risk_flags() -> RiskFlagsResponse {
     }
 }
 
+#[derive(Deserialize)]
+struct RpcAccountInfoResponse {
+    result: Option<RpcAccountResult>,
+}
+
+#[derive(Deserialize)]
+struct RpcAccountResult {
+    value: Option<RpcAccountValue>,
+}
+
+#[derive(Deserialize)]
+struct RpcAccountValue {
+    data: (String, String),
+}
+
+async fn onchain_authorities(
+    http: &reqwest::Client,
+    rpc_url: &str,
+    mint: &str,
+) -> Option<(bool, bool)> {
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "cashout-authorities",
+        "method": "getAccountInfo",
+        "params": [mint, {"encoding": "base64"}]
+    });
+    let response = http
+        .post(rpc_url)
+        .json(&body)
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json::<RpcAccountInfoResponse>()
+        .await
+        .ok()?;
+    let data = response.result?.value?.data;
+    if data.1 != "base64" {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.0)
+        .ok()?;
+    if bytes.len() < 82 {
+        return None;
+    }
+    let mint_authority_active = u32::from_le_bytes(bytes[0..4].try_into().ok()?) != 0;
+    let freeze_authority_active = u32::from_le_bytes(bytes[46..50].try_into().ok()?) != 0;
+    Some((mint_authority_active, freeze_authority_active))
+}
+
 async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitResponse, ApiError> {
     validate_mint(mint)?;
     let token = state
@@ -391,6 +444,26 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .as_ref()
         .and_then(|value| value.data.attributes.holders.as_ref())
         .and_then(|holders| holders.count);
+    let coingecko_mint_authority = token_info
+        .as_ref()
+        .and_then(|value| value.data.attributes.mint_authority.as_ref())
+        .is_some();
+    let coingecko_freeze_authority = token_info
+        .as_ref()
+        .and_then(|value| value.data.attributes.freeze_authority.as_ref())
+        .is_some();
+    let rpc_authorities = onchain_authorities(&state.http, &state.solana_rpc_url, mint).await;
+    let (mint_authority_active, freeze_authority_active) = rpc_authorities
+        .map(|(mint_active, freeze_active)| {
+            (
+                mint_active || coingecko_mint_authority,
+                freeze_active || coingecko_freeze_authority,
+            )
+        })
+        .unwrap_or((coingecko_mint_authority, coingecko_freeze_authority));
+    let mut flags = risk_flags();
+    flags.mint_authority_active = mint_authority_active;
+    flags.freeze_authority_active = freeze_authority_active;
     Ok(ExitResponse {
         mint: mint.to_owned(),
         token_name: token.data.attributes.name,
@@ -417,7 +490,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         time_to_exit_hours: result.time_to_exit.hours,
         slow_exit_take_home_usd: result.time_to_exit.take_home_usd,
         confidence: result.confidence,
-        flags: risk_flags(),
+        flags,
         pools: summaries,
         holder_count,
         top_10_holder_share,

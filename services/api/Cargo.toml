@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
+base64 = "0.22"
 bs58 = "0.2"
 cashout-coingecko = { path = "../../crates/coingecko" }
 cashout-engine = { path = "../../crates/engine" }
