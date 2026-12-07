@@ -132,3 +132,11 @@ Done: verified Anchor CLI 1.2.2 and Solana CLI 3.1.10, read the current Anchor t
 Verification: `anchor build`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all -- --check`, and the SDK TypeScript check passed. `NO_DNA=1 anchor test` reached all four tests but all failed before instruction execution with `This program may not be used for executing instructions`, so runtime coverage is not claimed. No deployment or transaction was attempted.
 
 Next: make the current Anchor test environment load the program, then run the complete runtime matrix before any devnet deployment.
+
+## Anchor test harness fix
+
+Done: added `programs/depth_registry` to the root Cargo workspace so Anchor 1.2.2 writes `target/deploy/depth_registry.so`, the location used by the current Surfpool test harness. The previous failure was caused by the binary being emitted under the program's nested target directory, so the harness loaded no executable program. The full runtime matrix now passes: initialization, creation, update authorization, invalid curves, invalid spot price, older slots, authority rotation, and wrong PDA handling.
+
+Verification: `NO_DNA=1 anchor test` passed with 4 tests. Rust workspace tests, clippy, formatting, and SDK typecheck remain required before the devnet deployment commit.
+
+Next: deploy the program to devnet only, initialize its config with the funded keeper wallet, and verify real registry updates.
