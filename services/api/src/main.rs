@@ -147,6 +147,8 @@ struct WalletResponse {
     unpriced_count: usize,
     trapped_positions: Vec<WalletTokenResponse>,
     tokens: Vec<WalletTokenResponse>,
+    total_positions: usize,
+    truncated_count: usize,
     source: &'static str,
 }
 
@@ -667,9 +669,13 @@ async fn wallet(
         fees_usd: tokens.iter().map(|token| token.fees_usd).sum(),
         price_impact_usd: tokens.iter().map(|token| token.price_impact_usd).sum(),
     };
+    let total_positions = tokens.len();
     let mut trapped_positions = tokens.clone();
     trapped_positions.sort_by(|left, right| right.haircut_usd.total_cmp(&left.haircut_usd));
     trapped_positions.truncate(3);
+    tokens.sort_by(|left, right| right.paper_usd.total_cmp(&left.paper_usd));
+    let truncated_count = tokens.len().saturating_sub(50);
+    tokens.truncate(50);
     Ok(Json(
         serde_json::to_value(WalletResponse {
             address,
@@ -680,6 +686,8 @@ async fn wallet(
             unpriced_count,
             trapped_positions,
             tokens,
+            total_positions,
+            truncated_count,
             source,
         })
         .map_err(|error| ApiError::internal(error.to_string()))?,

@@ -88,3 +88,9 @@ Substep A done: added the shared application shell with navigation, wallet or to
 Verification: web lint, strict typecheck, unit tests, and Playwright smoke tests passed. The shared shell visual review found no overflow or contrast issue at the requested widths.
 
 Next: finish the wallet payslip page with server fetched data and the full payslip interaction.
+
+Substep B done: the wallet route validates the address, fetches the live wallet response on the server, and passes it into the payslip view without exposing backend credentials. The API now reports total positions and truncates the visible list to the top 50 by paper value. The page includes the perforated paper card, animated take home number, three explained deductions, trapped positions, sorted token table, dust and unpriced notes, stablecoin and SOL rule, share link, copy link, loading state, and invalid address state.
+
+Verification: Rust formatting and workspace tests passed, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-b-wallet-1440.png` and `docs/screenshots/substep-b-wallet-390.png`; the live API was unavailable during the visual check, so the reviewed state was the honest loading state rather than fabricated holdings.
+
+Next: finish the token exit simulator page with client interpolation, flags, pools, holder distribution, and live trades.
