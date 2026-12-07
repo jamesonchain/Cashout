@@ -106,3 +106,9 @@ Substep D done: the accuracy API now exposes accepted sample details, period bou
 Verification: API tests, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-d-accuracy-1440.png` and `docs/screenshots/substep-d-accuracy-390.png`; the API was unavailable during review, so the visible state correctly reports the load failure.
 
 Next: finish the developers and about pages with real examples and endpoint mapping.
+
+Substep E done: the developers page now lists live endpoints, offers copyable requests, attempts a trimmed response from the API at render time, documents the TypeScript SDK and registry program, and states the rate limit. The about page explains the three deductions, flags, source to number mapping, stablecoin and SOL rule, and known limits without inventing a worked example when upstream data is unavailable.
+
+Verification: web lint, strict typecheck, and unit tests passed. Both pages were reviewed at 1440 and 390 pixels. Screenshots are saved in `docs/screenshots/substep-e-developers-1440.png`, `substep-e-developers-390.png`, `substep-e-about-1440.png`, and `substep-e-about-390.png`.
+
+Next: finish real data in wallet and token share images, page metadata, and image route checks.
