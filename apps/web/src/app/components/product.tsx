@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { AccuracyData, ExitData, WalletData, getApi } from "./api";
+import { API_URL, AccuracyData, ExitData, WalletData, getApi } from "./api";
 import { AddressChip, AnimatedNumber, CopyButton, EmptyState, ErrorState, Skeleton, Tooltip } from "./shared";
 
 export function PageHeader({ title, intro }: { title: string; intro: string }) { return <header className="product-header"><Link className="back-link" href="/">← Back to home</Link><p className="eyebrow">{title}</p><h1>{intro}</h1></header>; }
@@ -24,13 +24,29 @@ export function WalletView({ address, initialData }: { address: string; initialD
 function Metric({ label, value, explanation }: { label: string; value: string; explanation?: string }) { return <div><span>{label}{explanation ? <Tooltip label={label}>{explanation}</Tooltip> : null}</span><strong className="deduction-number">{value}</strong></div>; }
 
 export function TokenView({ mint, initialData }: { mint: string; initialData: ExitData | null }) {
-  const data = initialData; const [size, setSize] = useState(1000); const [windowHours, setWindowHours] = useState(0);
+  const data = initialData; const [size, setSize] = useState(1000); const [windowHours, setWindowHours] = useState(0); const [trades, setTrades] = useState<{ price_usd: string | null; volume_24h_usd: string | null; source: string; received_at: string }[]>([]);
+  useEffect(() => {
+    if (!data) return;
+    let active = true;
+    let streamReceived = false;
+    const addUpdate = (price: string | null, volume: string | null, source: string) => { if (active) setTrades((current) => [{ price_usd: price, volume_24h_usd: volume, source, received_at: new Date().toISOString() }, ...current].slice(0, 6)); };
+    const protocol = API_URL.startsWith("https://") ? "wss" : "ws";
+    const streamUrl = `${API_URL.replace(/^https?/, protocol)}/v1/token/${encodeURIComponent(mint)}/stream`;
+    let socket: WebSocket | null = null;
+    try {
+      socket = new WebSocket(streamUrl);
+      socket.onmessage = (event) => { const message = JSON.parse(event.data) as { type?: string; price_usd?: string | null; volume_24h_usd?: string | null }; if (message.type === "token_update") { streamReceived = true; addUpdate(message.price_usd ?? null, message.volume_24h_usd ?? null, "API stream"); } };
+    } catch { socket = null; }
+    const fallback = window.setInterval(() => { if (streamReceived) return; getApi<ExitData>(`/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`).then((value) => addUpdate(value.spot_price_usd.toString(), null, "Polling fallback")).catch(() => undefined); }, 5000);
+    return () => { active = false; window.clearInterval(fallback); socket?.close(); };
+  }, [data, mint]);
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return <main className="product-shell"><PageHeader title="Token exit" intro="Move the slider. See the market answer." /><ErrorState message="That is not a valid Solana mint." /></main>;
   if (!data) return <main className="product-shell"><PageHeader title="Token exit" intro="Move the slider. See the market answer." /><div className="wallet-loading"><Skeleton className="loading-title" /><Skeleton /><Skeleton /><Skeleton /></div></main>;
   const maxSize = Math.max(10, ...data.curve.map((point) => point.size_usd));
   const point = data.curve.reduce((best, candidate) => Math.abs(candidate.size_usd - size) < Math.abs(best.size_usd - size) ? candidate : best, data.curve[0]);
   const flags = Object.entries(data.flags).filter(([, value]) => value === true || (typeof value === "number" && value > 0));
-  const windowLabel = windowHours === 0 ? "Now" : `${windowHours} hours`;
+  const latestTrade = trades[0];
+  const windowLabel = `${windowHours === 0 ? "Now" : `${windowHours} hours`}${latestTrade ? " with a live update" : ""}`;
   return <main className="product-shell"><PageHeader title={`${data.token_name} ${data.token_symbol}`} intro="Move the slider. See the market answer." /><section className="token-meta"><AddressChip address={mint} /><span>Spot {money(data.spot_price_usd)}</span><span>{data.confidence}% confidence</span></section><div className="flag-row">{flags.length ? flags.map(([label]) => <span className="flag-badge warning" key={label}>{label.replaceAll("_", " ")}</span>) : <span className="flag-badge neutral">No indexed flags</span>}</div><section className="product-paper token-report"><div className="paper-top"><span>Exit estimate</span><span>Indexed pool data</span></div><div className="token-hero-number"><span className="field-label">You get from {money(size)}</span><strong>{money(point.exit_usd)}</strong><em>{point.haircut_pct.toFixed(2)}% haircut</em></div><label className="range-label" htmlFor="exit-size">Position size <output>{money(size)}</output></label><input id="exit-size" className="size-range" type="range" min="10" max={maxSize} step="1" value={size} onChange={(event) => setSize(Number(event.target.value))} /><div className="typed-size"><label htmlFor="typed-size">Or enter a size</label><input id="typed-size" type="number" min="10" max={maxSize} value={size} onChange={(event) => setSize(Math.min(maxSize, Math.max(10, Number(event.target.value) || 10)))} /></div><div className="deduction-grid"><Metric label="Stuck value" value={`−${money(data.deductions.stuck_usd)}`} /><Metric label="Pool fees" value={`−${money(data.deductions.fees_usd)}`} /><Metric label="Price impact" value={`−${money(data.deductions.price_impact_usd)}`} /></div></section><section className="window-chips" aria-label="Exit time window">{[0, 1, 6, 24].map((hours) => <button className={windowHours === hours ? "active" : ""} type="button" key={hours} onClick={() => setWindowHours(hours)}>{hours === 0 ? "Now" : `${hours} hours`}</button>)}</section><p className="assumption">The slow exit estimate assumes liquidity recovers between slices and never uses more than ten percent of hourly volume at once.</p><section className="two-column"><div className="dark-panel"><span className="field-label">Largest clean exit</span><strong>{money(data.max_clean_exit_usd)}</strong><p>Size with a haircut at or below two percent.</p></div><div className="dark-panel"><span className="field-label">Slow exit for {windowLabel}</span><strong>{data.time_to_exit_hours.toFixed(1)} hours</strong><p>{money(data.slow_exit_take_home_usd)} expected take home.</p></div></section><section className="curve-panel"><div className="table-heading"><h2>Exit curve</h2><span>Interpolated from one live response.</span></div><svg className="exit-curve" viewBox="0 0 600 220" role="img" aria-label="Exit rate curve"><line x1="0" y1="24" x2="600" y2="24" stroke="var(--muted)" strokeDasharray="6 6" />{data.curve.map((curvePoint, index) => { const x = data.curve.length <= 1 ? 0 : index / (data.curve.length - 1) * 600; const y = 210 - Math.min(185, curvePoint.exit_usd / Math.max(curvePoint.size_usd, 1) * 185); return <circle cx={x} cy={y} r="3" fill="var(--gain)" key={curvePoint.size_usd} />; })}</svg></section><section className="token-data-grid"><div><h2>Pools</h2>{data.pools.map((pool) => <div className="pool-row" key={`${pool.pair}-${pool.dex}`}><strong>{pool.dex}</strong><span>{pool.pair}</span><span>{money(pool.liquidity_usd)}</span><span>{pool.depth_share_pct.toFixed(1)}% depth</span></div>)}</div><div><h2>Holder distribution</h2><p>{data.holder_count === null ? "Holder data was not returned by CoinGecko." : `${data.holder_count.toLocaleString("en-US")} holders`}</p><div className="holder-bar"><span style={{ width: `${Math.min(100, data.top_10_holder_share ?? 0)}%` }} /></div><small>{data.top_10_holder_share === null ? "No top ten share reported." : `Top ten hold ${data.top_10_holder_share.toFixed(1)}%`}</small></div></section><section className="trades-panel"><h2>Live trades</h2><p>Live trades use the API stream when available. Polling fallback runs every five seconds.</p><div className="empty-panel">Waiting for the first trade update.</div></section></main>;
 }
 

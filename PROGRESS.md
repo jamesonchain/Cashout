@@ -120,3 +120,7 @@ Verification: web lint, strict typecheck, unit tests, and production build passe
 Next: final full suite, clippy, browser smoke, and handoff report.
 
 Final verification after Substep F: `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, web lint, strict typecheck, Vitest, production build, `git diff --check`, and Playwright smoke tests all passed. Playwright reported 2 passing tests. Anchor emits the known installed CLI and crate version configuration warnings, but clippy exits successfully. Docker startup and devnet deployment remain manual because the local Docker daemon is unavailable and deployment needs explicit approval.
+
+Gap fix: the token page now opens the API token stream and records real token updates. When no stream update arrives, it requests the live exit endpoint every five seconds as a polling fallback. The client keeps only the latest six upstream updates and closes the stream and timer on unmount. No synthetic trade rows are created.
+
+Verification: web lint, strict typecheck, unit tests, and `git diff --check` passed.
