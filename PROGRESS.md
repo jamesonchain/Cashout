@@ -150,3 +150,5 @@ Also done: the worker now ensures the config PDA exists, runs migrations, persis
 Verification: `NO_DNA=1 anchor test` passed with 4 tests before deployment work. Rust workspace tests, clippy with `-D warnings`, formatting, web lint, strict typecheck, Vitest, and `git diff --check` pass after these changes.
 
 Blocked: deploy the SBPF v3 artifact through a cluster compatible with the current platform tools, initialize config, and run the keeper against at least 50 real devnet token mints. The current database and tracked token set must also be available for that live run.
+
+Secret and bundle verification: the `gitleaks` binary is not installed in this environment, so the repository used a supplemental tracked file scan for private key blocks, CoinGecko headers, and server only variable assignments. It found zero tracked hits. The production Next build passed, and scanning `.next` found zero server only variable names or CoinGecko headers. The generated web bundle contains no backend credentials.
