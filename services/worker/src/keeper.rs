@@ -22,7 +22,7 @@ struct RegistryUpdate {
     haircut_bps: [u16; 4],
     max_clean_exit_usd: u64,
     confidence: u8,
-    flags: u64,
+    flags: u16,
 }
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {

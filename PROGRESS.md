@@ -124,3 +124,11 @@ Final verification after Substep F: `cargo fmt --all -- --check`, `cargo test --
 Gap fix: the token page now opens the API token stream and records real token updates. When no stream update arrives, it requests the live exit endpoint every five seconds as a polling fallback. The client keeps only the latest six upstream updates and closes the stream and timer on unmount. No synthetic trade rows are created.
 
 Verification: web lint, strict typecheck, unit tests, and `git diff --check` passed.
+
+## Anchor hardening pass
+
+Done: verified Anchor CLI 1.2.2 and Solana CLI 3.1.10, read the current Anchor testing and configuration guidance, pinned the current CLI in `Anchor.toml`, removed the obsolete registry section, hardened `depth_registry`, added `set_authority`, checked SPL Token and Token 2022 mint ownership, enforced positive spot price, bounded confidence and haircuts, nondecreasing haircut curves, monotonic slots, checked version increments, stored the PDA bump, and added `docs/SECURITY.md`. Expanded the Anchor test matrix covers initialization, creation, update authorization, invalid curves, invalid spot price, older slots, authority rotation, and wrong PDA handling. Updated the keeper and SDK for the corrected account layout.
+
+Verification: `anchor build`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo fmt --all -- --check`, and the SDK TypeScript check passed. `NO_DNA=1 anchor test` reached all four tests but all failed before instruction execution with `This program may not be used for executing instructions`, so runtime coverage is not claimed. No deployment or transaction was attempted.
+
+Next: make the current Anchor test environment load the program, then run the complete runtime matrix before any devnet deployment.
