@@ -100,3 +100,9 @@ Substep C done: the token route now server fetches one live exit response and th
 Verification: Rust formatting and workspace tests passed, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-c-token-1440.png` and `docs/screenshots/substep-c-token-390.png`; the live API was unavailable during the visual check, so the reviewed state was the honest loading state.
 
 Next: finish the accuracy scoreboard with scatter, error charts, worst samples, and run metadata.
+
+Substep D done: the accuracy API now exposes accepted sample details, period bounds, last quote time, predicted and quoted values, error, and dex alongside the existing median and p90 aggregates. The scoreboard renders honest headline metrics, a predicted versus Jupiter scatter, error bars over time, size and dex tables, the ten worst accepted samples, and the fifteen second freshness rejection rule.
+
+Verification: API tests, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-d-accuracy-1440.png` and `docs/screenshots/substep-d-accuracy-390.png`; the API was unavailable during review, so the visible state correctly reports the load failure.
+
+Next: finish the developers and about pages with real examples and endpoint mapping.

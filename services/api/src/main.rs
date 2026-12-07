@@ -198,6 +198,20 @@ struct AccuracyResponse {
     p90_abs_error_bps: f64,
     by_size_bucket: BTreeMap<String, Metric>,
     by_dex: BTreeMap<String, Metric>,
+    last_run_at: Option<String>,
+    period_start: Option<String>,
+    period_end: Option<String>,
+    samples_detail: Vec<AccuracySampleResponse>,
+}
+#[derive(Debug, Serialize, FromRow)]
+struct AccuracySampleResponse {
+    mint: String,
+    size_usd: f64,
+    predicted_exit_usd: f64,
+    quoted_exit_usd: f64,
+    error_bps: i32,
+    dex: String,
+    quote_at: String,
 }
 
 fn metric(values: &[f64]) -> Metric {
@@ -822,6 +836,7 @@ async fn stream_token(mut socket: WebSocket, coingecko: CoinGeckoClient, mint: S
     }
 }
 async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse>, ApiError> {
+    let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT mint, size_usd::double precision AS size_usd, predicted_exit_usd::double precision AS predicted_exit_usd, quoted_exit_usd::double precision AS quoted_exit_usd, error_bps, dex, quote_at::text AS quote_at FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let rows = sqlx::query_as::<_, ErrorRow>("SELECT size_bucket, dex, error_bps FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let all: Vec<f64> = rows.iter().map(|row| row.error_bps as f64).collect();
     let mut by_size: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -837,6 +852,11 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
             .push(row.error_bps as f64);
     }
     let summary = metric(&all);
+    let period_start = detail.iter().map(|sample| sample.quote_at.clone()).min();
+    let period_end = detail.iter().map(|sample| sample.quote_at.clone()).max();
+    let mut samples_detail = detail;
+    samples_detail.sort_by(|left, right| right.error_bps.cmp(&left.error_bps));
+    samples_detail.truncate(10);
     Ok(Json(AccuracyResponse {
         samples: all.len(),
         median_abs_error_bps: summary.median_abs_error_bps,
@@ -849,6 +869,10 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
             .into_iter()
             .map(|(key, values)| (key, metric(&values)))
             .collect(),
+        last_run_at: samples_detail.first().map(|sample| sample.quote_at.clone()),
+        period_start,
+        period_end,
+        samples_detail,
     }))
 }
 async fn discovery(
