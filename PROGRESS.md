@@ -94,3 +94,9 @@ Substep B done: the wallet route validates the address, fetches the live wallet 
 Verification: Rust formatting and workspace tests passed, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-b-wallet-1440.png` and `docs/screenshots/substep-b-wallet-390.png`; the live API was unavailable during the visual check, so the reviewed state was the honest loading state rather than fabricated holdings.
 
 Next: finish the token exit simulator page with client interpolation, flags, pools, holder distribution, and live trades.
+
+Substep C done: the token route now server fetches one live exit response and the client interpolates the returned curve while dragging a bounded size control. The page adds a typed size input, deduction view, clean exit, slow exit assumption, time window controls, SVG curve, indexed flags, CoinGecko pool summaries, holder count and top ten share when returned, address links, and an honest live trade waiting state for the API stream fallback.
+
+Verification: Rust formatting and workspace tests passed, web lint, strict typecheck, and unit tests passed. Responsive screenshots at 1440 and 390 pixels are saved in `docs/screenshots/substep-c-token-1440.png` and `docs/screenshots/substep-c-token-390.png`; the live API was unavailable during the visual check, so the reviewed state was the honest loading state.
+
+Next: finish the accuracy scoreboard with scatter, error charts, worst samples, and run metadata.

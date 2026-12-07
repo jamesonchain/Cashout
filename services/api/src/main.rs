@@ -98,6 +98,9 @@ struct CurvePointResponse {
 #[derive(Serialize)]
 struct ExitResponse {
     mint: String,
+    token_name: String,
+    token_symbol: String,
+    spot_price_usd: f64,
     paper_usd: f64,
     exit_usd: f64,
     haircut_pct: f64,
@@ -108,6 +111,17 @@ struct ExitResponse {
     slow_exit_take_home_usd: f64,
     confidence: u8,
     flags: RiskFlagsResponse,
+    pools: Vec<PoolSummaryResponse>,
+    holder_count: Option<u64>,
+    top_10_holder_share: Option<f64>,
+}
+#[derive(Serialize)]
+struct PoolSummaryResponse {
+    dex: String,
+    pair: String,
+    liquidity_usd: f64,
+    volume_24h_usd: f64,
+    depth_share_pct: f64,
 }
 #[derive(Serialize)]
 struct RiskFlagsResponse {
@@ -277,6 +291,44 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .top_pools("solana", mint)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
+    let pool_summaries = pools
+        .data
+        .iter()
+        .filter_map(|pool| {
+            let liquidity = pool
+                .attributes
+                .reserve_in_usd
+                .as_deref()?
+                .parse::<f64>()
+                .ok()?;
+            let volume = pool
+                .attributes
+                .volume_usd
+                .as_ref()
+                .and_then(|value| value.h24.as_deref())
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            Some((pool.attributes.name.clone(), liquidity, volume))
+        })
+        .collect::<Vec<_>>();
+    let total_liquidity = pool_summaries
+        .iter()
+        .map(|(_, liquidity, _)| *liquidity)
+        .sum::<f64>();
+    let summaries = pool_summaries
+        .iter()
+        .map(|(pair, liquidity, volume)| PoolSummaryResponse {
+            dex: pair.split('/').next().unwrap_or("Indexed pool").to_owned(),
+            pair: pair.clone(),
+            liquidity_usd: *liquidity,
+            volume_24h_usd: *volume,
+            depth_share_pct: if total_liquidity > 0.0 {
+                liquidity / total_liquidity * 100.0
+            } else {
+                0.0
+            },
+        })
+        .collect::<Vec<_>>();
     let snapshots = pools
         .data
         .into_iter()
@@ -314,8 +366,22 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         pools: snapshots,
         flags: RiskFlags::default(),
     });
+    let token_info = state.coingecko.token_info("solana", mint).await.ok();
+    let top_10_holder_share = token_info
+        .as_ref()
+        .and_then(|value| value.data.attributes.holders.as_ref())
+        .and_then(|holders| holders.distribution_percentage.as_ref())
+        .and_then(|distribution| distribution.top_10.as_deref())
+        .and_then(|value| value.parse::<f64>().ok());
+    let holder_count = token_info
+        .as_ref()
+        .and_then(|value| value.data.attributes.holders.as_ref())
+        .and_then(|holders| holders.count);
     Ok(ExitResponse {
         mint: mint.to_owned(),
+        token_name: token.data.attributes.name,
+        token_symbol: token.data.attributes.symbol,
+        spot_price_usd: spot,
         paper_usd: result.paper_usd,
         exit_usd: result.exit_usd,
         haircut_pct: result.haircut_pct,
@@ -338,6 +404,9 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         slow_exit_take_home_usd: result.time_to_exit.take_home_usd,
         confidence: result.confidence,
         flags: risk_flags(),
+        pools: summaries,
+        holder_count,
+        top_10_holder_share,
     })
 }
 
