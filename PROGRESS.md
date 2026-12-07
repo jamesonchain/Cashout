@@ -112,3 +112,11 @@ Substep E done: the developers page now lists live endpoints, offers copyable re
 Verification: web lint, strict typecheck, and unit tests passed. Both pages were reviewed at 1440 and 390 pixels. Screenshots are saved in `docs/screenshots/substep-e-developers-1440.png`, `substep-e-developers-390.png`, `substep-e-about-1440.png`, and `substep-e-about-390.png`.
 
 Next: finish real data in wallet and token share images, page metadata, and image route checks.
+
+Substep F done: wallet and token Open Graph routes now fetch current API values at render time and show paper value, take home, haircut, token or wallet identity, and the estimates disclaimer. If the API is unavailable, the image says so rather than using placeholder numbers. Existing page metadata remains brand sourced and token sharing keeps the API response as the source of truth.
+
+Verification: web lint, strict typecheck, unit tests, and production build passed. Both image routes returned valid 1200 by 630 PNG files and were viewed. The inspected files are `docs/screenshots/substep-f-wallet.png` and `docs/screenshots/substep-f-token.png`.
+
+Next: final full suite, clippy, browser smoke, and handoff report.
+
+Final verification after Substep F: `cargo fmt --all -- --check`, `cargo test --workspace`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, web lint, strict typecheck, Vitest, production build, `git diff --check`, and Playwright smoke tests all passed. Playwright reported 2 passing tests. Anchor emits the known installed CLI and crate version configuration warnings, but clippy exits successfully. Docker startup and devnet deployment remain manual because the local Docker daemon is unavailable and deployment needs explicit approval.

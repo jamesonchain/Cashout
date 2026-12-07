@@ -855,7 +855,7 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
     let period_start = detail.iter().map(|sample| sample.quote_at.clone()).min();
     let period_end = detail.iter().map(|sample| sample.quote_at.clone()).max();
     let mut samples_detail = detail;
-    samples_detail.sort_by(|left, right| right.error_bps.cmp(&left.error_bps));
+    samples_detail.sort_by_key(|sample| std::cmp::Reverse(sample.error_bps));
     samples_detail.truncate(10);
     Ok(Json(AccuracyResponse {
         samples: all.len(),
