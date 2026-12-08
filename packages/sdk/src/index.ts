@@ -13,7 +13,7 @@ export type TokenDepth = {
   maxCleanExitUsd: bigint;
   confidence: number;
   flags: number;
-  version: number;
+  version: bigint;
   bump: number;
 };
 
@@ -26,7 +26,7 @@ function readU64(data: Buffer, offset: number): bigint { return data.readBigUInt
 export async function readDepth(connection: Connection, mint: PublicKey): Promise<TokenDepth | null> {
   const address = depthAddress(mint);
   const account = await connection.getAccountInfo(address);
-  if (!account || account.owner.toBase58() !== DEPTH_REGISTRY_PROGRAM_ID.toBase58() || account.data.length < 8 + 32 + 8 + 8 + 8 + 8 + 8 + 1 + 2 + 1 + 1) return null;
+  if (!account || account.owner.toBase58() !== DEPTH_REGISTRY_PROGRAM_ID.toBase58() || account.data.length < 8 + 32 + 8 + 8 + 8 + 8 + 8 + 1 + 2 + 8 + 1) return null;
   const data = account.data;
   let offset = 8;
   const storedMint = new PublicKey(data.subarray(offset, offset + 32)); offset += 32;
@@ -37,7 +37,7 @@ export async function readDepth(connection: Connection, mint: PublicKey): Promis
   const maxCleanExitUsd = readU64(data, offset); offset += 8;
   const confidence = data.readUInt8(offset); offset += 1;
   const flags = data.readUInt16LE(offset); offset += 2;
-  const version = data.readUInt8(offset); offset += 1;
+  const version = readU64(data, offset); offset += 8;
   const bump = data.readUInt8(offset);
   return { address, mint: storedMint, updatedSlot, updatedUnix, spotPriceMicroUsd, haircutBps, maxCleanExitUsd, confidence, flags, version, bump };
 }

@@ -2,6 +2,8 @@ import * as anchor from "@coral-xyz/anchor";
 import { assert } from "chai";
 
 const TOKEN_PROGRAM_ID = new anchor.web3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+// scripts/build-program.sh sets STRICT_MINT to match the feature set of the program under test.
+const STRICT_MINT = process.env.STRICT_MINT !== "false";
 
 describe("depth_registry", () => {
   const provider = anchor.AnchorProvider.env();
@@ -30,6 +32,30 @@ describe("depth_registry", () => {
     const mint = await createMintAccount();
     await program.methods.upsertDepth(args(1)).accounts({ config, authority, tokenDepth: depthFor(mint.publicKey), mint: mint.publicKey, systemProgram: anchor.web3.SystemProgram.programId }).rpc();
     assert.isTrue(depthFor(mint.publicKey) !== mint.publicKey);
+  });
+
+  it("stores version as u64 and increments it", async () => {
+    const mint = await createMintAccount();
+    const depth = depthFor(mint.publicKey);
+    const accounts = { config, authority, tokenDepth: depth, mint: mint.publicKey, systemProgram: anchor.web3.SystemProgram.programId };
+    await program.methods.upsertDepth(args(30)).accounts(accounts).rpc();
+    await program.methods.upsertDepth(args(31)).accounts(accounts).rpc();
+    const stored = await (program.account as Record<string, { fetch(address: anchor.web3.PublicKey): Promise<{ version: anchor.BN }> }>).tokenDepth.fetch(depth);
+    assert.strictEqual(stored.version.toString(), "2");
+  });
+
+  it(STRICT_MINT ? "strict mint rejects a mint not owned by a token program" : "devnet mode mirrors a mint address that does not exist on this cluster", async () => {
+    const mainnetMint = anchor.web3.Keypair.generate().publicKey;
+    const depth = depthFor(mainnetMint);
+    const send = () => program.methods.upsertDepth(args(40)).accounts({ config, authority, tokenDepth: depth, mint: mainnetMint, systemProgram: anchor.web3.SystemProgram.programId }).rpc();
+    if (STRICT_MINT) {
+      await expectRejected(send, "InvalidMintOwner");
+      assert.isNull(await provider.connection.getAccountInfo(depth));
+    } else {
+      await send();
+      const stored = await (program.account as Record<string, { fetch(address: anchor.web3.PublicKey): Promise<{ mint: anchor.web3.PublicKey }> }>).tokenDepth.fetch(depth);
+      assert.strictEqual(stored.mint.toBase58(), mainnetMint.toBase58());
+    }
   });
 
   it("updates depth and rejects an unauthorized signer", async () => {

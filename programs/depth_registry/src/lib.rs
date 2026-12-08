@@ -3,6 +3,9 @@
 use anchor_lang::prelude::*;
 use anchor_spl::{token, token_2022};
 
+#[cfg(all(feature = "mainnet", not(feature = "strict-mint")))]
+compile_error!("mainnet builds must enable the strict-mint feature");
+
 declare_id!("4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ");
 
 const CONFIG_SEED: &[u8] = b"config";
@@ -113,21 +116,30 @@ pub struct UpsertDepth<'info> {
     pub authority: Signer<'info>,
     #[account(init_if_needed, payer = authority, space = 8 + TokenDepth::INIT_SPACE, seeds = [DEPTH_SEED, mint.key().as_ref()], bump)]
     pub token_depth: Account<'info, TokenDepth>,
-    /// CHECK: the handler validates that this account is owned by an SPL token program.
+    /// CHECK: with strict-mint the handler requires an SPL token program owner. Without it
+    /// (devnet) only the address is used, to mirror mainnet mints. The PDA is always derived
+    /// from this address.
     pub mint: UncheckedAccount<'info>,
     pub system_program: Program<'info, System>,
 }
 
 impl<'info> UpsertDepth<'info> {
     pub fn validate_mint_owner(&self) -> Result<()> {
-        let owner = self.mint.owner;
         require!(
-            *owner == token::ID || *owner == token_2022::ID,
+            mint_owner_allowed(self.mint.owner),
             RegistryError::InvalidMintOwner
         );
         Ok(())
     }
 }
+
+/// True when strict-mint is off, or when the owner is SPL Token or Token 2022.
+pub fn mint_owner_allowed(owner: &Pubkey) -> bool {
+    !STRICT_MINT || *owner == token::ID || *owner == token_2022::ID
+}
+
+/// Whether this build enforces the mint owner check.
+pub const STRICT_MINT: bool = cfg!(feature = "strict-mint");
 
 #[account]
 #[derive(InitSpace)]
@@ -147,7 +159,7 @@ pub struct TokenDepth {
     pub max_clean_exit_usd: u64,
     pub confidence: u8,
     pub flags: u16,
-    pub version: u8,
+    pub version: u64,
     pub bump: u8,
 }
 
@@ -167,7 +179,7 @@ pub struct DepthUpdated {
     pub mint: Pubkey,
     pub updated_slot: u64,
     pub updated_unix: i64,
-    pub version: u8,
+    pub version: u64,
     pub confidence: u8,
 }
 
@@ -193,4 +205,29 @@ pub enum RegistryError {
     OlderSlot,
     #[msg("Depth version overflowed")]
     VersionOverflow,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_programs_are_always_allowed() {
+        assert!(mint_owner_allowed(&token::ID));
+        assert!(mint_owner_allowed(&token_2022::ID));
+    }
+
+    #[cfg(feature = "strict-mint")]
+    #[test]
+    fn strict_mint_rejects_other_owners() {
+        assert!(!mint_owner_allowed(&anchor_lang::system_program::ID));
+        assert!(!mint_owner_allowed(&Pubkey::new_unique()));
+    }
+
+    #[cfg(not(feature = "strict-mint"))]
+    #[test]
+    fn relaxed_mint_accepts_mirrored_mainnet_addresses() {
+        assert!(mint_owner_allowed(&anchor_lang::system_program::ID));
+        assert!(mint_owner_allowed(&Pubkey::new_unique()));
+    }
 }
