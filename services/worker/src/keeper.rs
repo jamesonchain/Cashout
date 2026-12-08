@@ -27,7 +27,9 @@ struct RegistryUpdate {
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database_url = env::var("DATABASE_URL")?;
-    let rpc_url = env::var("SOLANA_RPC_URL")?;
+    // Registry writes go to devnet only. SOLANA_RPC_URL is mainnet and is never used for writes.
+    let rpc_url = env::var("REGISTRY_RPC_URL")
+        .map_err(|_| "REGISTRY_RPC_URL must be set to a devnet RPC for registry writes")?;
     let keypair_path = env::var("KEEPER_KEYPAIR_PATH")?;
     let payer = Arc::new(
         read_keypair_file(&keypair_path).map_err(|error| format!("keeper keypair: {error}"))?,

@@ -89,7 +89,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/METHODOLOGY.md](docs/
 ## Deployment checklist
 
 1. Create Postgres and Redis resources and set `DATABASE_URL` and `REDIS_URL`.
-2. Set `COINGECKO_API_KEY`, `SOLANA_RPC_URL`, and `HELIUS_API_KEY` as server secrets.
+2. Set `COINGECKO_API_KEY`, `SOLANA_RPC_URL` (mainnet, reads), `REGISTRY_RPC_URL` (devnet, registry writes), and `HELIUS_API_KEY` as server secrets.
 3. Build the API with `deploy/Dockerfile.api` and the worker with `deploy/Dockerfile.worker`.
 4. Deploy the web app from `apps/web` with `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL`.
 5. Run migrations through the API startup and verify `/healthz`.
