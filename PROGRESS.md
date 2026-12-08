@@ -152,3 +152,9 @@ Verification: `NO_DNA=1 anchor test` passed with 4 tests before deployment work.
 Blocked: deploy the SBPF v3 artifact through a cluster compatible with the current platform tools, initialize config, and run the keeper against at least 50 real devnet token mints. The current database and tracked token set must also be available for that live run.
 
 Secret and bundle verification: the `gitleaks` binary is not installed in this environment, so the repository used a supplemental tracked file scan for private key blocks, CoinGecko headers, and server only variable assignments. It found zero tracked hits. The production Next build passed, and scanning `.next` found zero server only variable names or CoinGecko headers. The generated web bundle contains no backend credentials.
+
+## Devnet finish pass
+
+Step 2 done: the program build is pinned in `scripts/build-program.sh`, used by `pnpm anchor:build` and `pnpm anchor:test`. It requires anchor-cli 1.2.2, builds with platform tools v1.57 and SBPF v3, checks that `target/deploy/depth_registry-keypair.json` still resolves to `4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ`, and checks the ELF e_flags of the artifact equal 3. Removed the `pnpm` field from `package.json` because pnpm 11 ignores it; `allowBuilds` in `pnpm-workspace.yaml` is the active setting.
+
+Verification: `pnpm anchor:test` built the SBPF v3 artifact and passed 4 Anchor tests. Anchor still warns that the program crate uses anchor-lang 0.32.1 while the CLI is 1.2.2; the build and tests pass.
