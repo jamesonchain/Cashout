@@ -960,7 +960,7 @@ async fn discovery(
     Ok(Json(rows.into_iter().map(|(mint, symbol, name)| serde_json::json!({ "mint": mint, "symbol": symbol, "name": name })).collect()))
 }
 async fn registry(State(state): State<AppState>) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
-    let rows = sqlx::query_as::<_, (String, String, i64, String)>("SELECT mint, signature, slot, updated_at::text FROM registry_updates ORDER BY updated_at DESC LIMIT 100").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
+    let rows = sqlx::query_as::<_, (String, String, i64, String)>("SELECT mint, signature, slot, updated_at FROM (SELECT DISTINCT ON (mint) mint, signature, slot, updated_at::text AS updated_at, updated_at AS sort_at FROM registry_updates WHERE status = 'confirmed' ORDER BY mint, updated_at DESC) latest ORDER BY sort_at DESC LIMIT 100").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     Ok(Json(rows.into_iter().map(|(mint, signature, slot, updated_at)| serde_json::json!({ "mint": mint, "signature": signature, "slot": slot, "updated_at": updated_at })).collect()))
 }
 async fn docs() -> Json<serde_json::Value> {
@@ -1061,7 +1061,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/discovery", get(discovery))
         .route("/v1/registry", get(registry))
         .with_state(state)
-        .layer(axum::middleware::from_fn_with_state(limiter, request_guard));
+        .layer(axum::middleware::from_fn_with_state(limiter, request_guard))
+        // Public read only API: the web app and third party builders call it from browsers.
+        // GET only, no credentials, so any origin may read it.
+        .layer(
+            tower_http::cors::CorsLayer::new()
+                .allow_origin(tower_http::cors::Any)
+                .allow_methods([axum::http::Method::GET]),
+        );
     let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;
     axum::serve(
         listener,
