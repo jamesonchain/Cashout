@@ -69,10 +69,17 @@ impl ApiError {
 }
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        // Upstream error text can carry URLs or database detail. Log it, never return it.
+        let message = if self.status.is_server_error() {
+            tracing::warn!(code = self.code, detail = %self.message, "request failed");
+            "The data service could not complete this request.".to_owned()
+        } else {
+            self.message
+        };
         (
             self.status,
             Json(ErrorBody {
-                error: self.message,
+                error: message,
                 code: self.code.to_owned(),
             }),
         )
@@ -527,9 +534,21 @@ fn json_string(value: Option<&serde_json::Value>) -> Option<String> {
     value.and_then(|item| item.as_str().map(ToOwned::to_owned))
 }
 
-fn parse_das_assets(body: &serde_json::Value) -> Vec<WalletHolding> {
-    body.get("items")
+/// Raw item count on a DAS page, before filtering, for pagination.
+fn das_page_len(body: &serde_json::Value) -> usize {
+    das_items(body).map_or(0, Vec::len)
+}
+
+/// DAS answers as JSON-RPC, so items sit under `result`. Top level `items` is accepted too.
+fn das_items(body: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
+    body.get("result")
+        .and_then(|result| result.get("items"))
+        .or_else(|| body.get("items"))
         .and_then(serde_json::Value::as_array)
+}
+
+fn parse_das_assets(body: &serde_json::Value) -> Vec<WalletHolding> {
+    das_items(body)
         .into_iter()
         .flatten()
         .filter(|asset| {
@@ -555,7 +574,14 @@ fn parse_das_assets(body: &serde_json::Value) -> Vec<WalletHolding> {
                 mint: id.to_owned(),
                 amount: raw_balance as f64 / scale,
                 decimals,
-                symbol: json_string(token_info.get("symbol")),
+                symbol: json_string(token_info.get("symbol")).or_else(|| {
+                    json_string(
+                        asset
+                            .get("content")
+                            .and_then(|content| content.get("metadata"))
+                            .and_then(|metadata| metadata.get("symbol")),
+                    )
+                }),
                 name: json_string(
                     asset
                         .get("content")
@@ -628,19 +654,29 @@ async fn fetch_wallet_holdings(
                 }))
                 .send()
                 .await
-                .map_err(|error| ApiError::internal(format!("Helius DAS request failed: {error}")))?
+                .map_err(|error| {
+                    ApiError::internal(format!(
+                        "Helius DAS request failed: {}",
+                        error.without_url()
+                    ))
+                })?
                 .error_for_status()
                 .map_err(|error| {
-                    ApiError::internal(format!("Helius DAS returned an error: {error}"))
+                    ApiError::internal(format!(
+                        "Helius DAS returned an error: {}",
+                        error.without_url()
+                    ))
                 })?
                 .json::<serde_json::Value>()
                 .await
                 .map_err(|error| {
-                    ApiError::internal(format!("invalid Helius DAS response: {error}"))
+                    ApiError::internal(format!(
+                        "invalid Helius DAS response: {}",
+                        error.without_url()
+                    ))
                 })?;
-            let page_items = parse_das_assets(&body);
-            let count = page_items.len();
-            holdings.extend(page_items);
+            let count = das_page_len(&body);
+            holdings.extend(parse_das_assets(&body));
             if count < 1000 {
                 return Ok((holdings, "Helius DAS"));
             }
@@ -658,13 +694,26 @@ async fn fetch_wallet_holdings(
         }))
         .send()
         .await
-        .map_err(|error| ApiError::internal(format!("Solana RPC request failed: {error}")))?
+        .map_err(|error| ApiError::internal(format!("Solana RPC request failed: {}", error.without_url())))?
         .error_for_status()
-        .map_err(|error| ApiError::internal(format!("Solana RPC returned an error: {error}")))?
+        .map_err(|error| ApiError::internal(format!("Solana RPC returned an error: {}", error.without_url())))?
         .json::<serde_json::Value>()
         .await
-        .map_err(|error| ApiError::internal(format!("invalid Solana RPC response: {error}")))?;
+        .map_err(|error| ApiError::internal(format!("invalid Solana RPC response: {}", error.without_url())))?;
     Ok((parse_rpc_assets(&body), "Solana RPC"))
+}
+
+/// The three priced positions that lose the most to the market. Unpriced and untouched
+/// positions are never listed as trapped.
+fn trapped(tokens: &[WalletTokenResponse]) -> Vec<WalletTokenResponse> {
+    let mut list = tokens
+        .iter()
+        .filter(|token| token.status == "priced" && token.haircut_usd > 0.0)
+        .cloned()
+        .collect::<Vec<_>>();
+    list.sort_by(|left, right| right.haircut_usd.total_cmp(&left.haircut_usd));
+    list.truncate(3);
+    list
 }
 
 fn stable_or_sol(mint: &str) -> bool {
@@ -763,8 +812,8 @@ async fn wallet(
         .http
         .post(&state.solana_rpc_url)
         .json(&serde_json::json!({ "jsonrpc": "2.0", "id": "cashout-sol", "method": "getBalance", "params": [address] }))
-        .send().await.map_err(|error| ApiError::internal(format!("Solana balance request failed: {error}")))?
-        .json::<serde_json::Value>().await.map_err(|error| ApiError::internal(format!("invalid Solana balance response: {error}")))?;
+        .send().await.map_err(|error| ApiError::internal(format!("Solana balance request failed: {}", error.without_url())))?
+        .json::<serde_json::Value>().await.map_err(|error| ApiError::internal(format!("invalid Solana balance response: {}", error.without_url())))?;
     if let Some(lamports) = balance_body
         .get("result")
         .and_then(|result| result.get("value"))
@@ -828,9 +877,7 @@ async fn wallet(
         price_impact_usd: tokens.iter().map(|token| token.price_impact_usd).sum(),
     };
     let total_positions = tokens.len();
-    let mut trapped_positions = tokens.clone();
-    trapped_positions.sort_by(|left, right| right.haircut_usd.total_cmp(&left.haircut_usd));
-    trapped_positions.truncate(3);
+    let trapped_positions = trapped(&tokens);
     tokens.sort_by(|left, right| right.paper_usd.total_cmp(&left.paper_usd));
     let truncated_count = tokens.len().saturating_sub(50);
     tokens.truncate(50);
@@ -1242,6 +1289,80 @@ mod tests {
         assert!(validate_wallet(&bs58::encode([7_u8; 32]).into_string()).is_ok());
         assert!(validate_wallet("not-a-wallet").is_err());
     }
+    #[test]
+    fn parses_das_json_rpc_result_with_metadata_symbols() {
+        // Shape of a live getAssetsByOwner response on 2026-12-08: items under result,
+        // symbol under content.metadata rather than token_info.
+        let body = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": "x",
+            "result": {
+                "total": 2, "limit": 1000, "page": 1,
+                "items": [
+                    {"id": "6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump", "interface": "FungibleToken", "content": {"metadata": {"name": "VINE", "symbol": "VINE"}}, "token_info": {"balance": 2500000, "decimals": 6, "token_program": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"}},
+                    {"id": "Nft1111111111111111111111111111111111111111", "interface": "V1_NFT", "token_info": {"balance": 1, "decimals": 0}}
+                ]
+            }
+        });
+        let assets = parse_das_assets(&body);
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].amount, 2.5);
+        assert_eq!(assets[0].symbol.as_deref(), Some("VINE"));
+        assert_eq!(das_page_len(&body), 2);
+    }
+
+    fn wallet_token(symbol: &str, haircut: f64, status: &'static str) -> WalletTokenResponse {
+        WalletTokenResponse {
+            mint: symbol.to_owned(),
+            symbol: Some(symbol.to_owned()),
+            name: None,
+            amount: 1.0,
+            decimals: 6,
+            paper_usd: haircut * 4.0,
+            take_home_usd: haircut * 3.0,
+            haircut_usd: haircut,
+            stuck_usd: 0.0,
+            fees_usd: 0.0,
+            price_impact_usd: haircut,
+            status,
+        }
+    }
+
+    #[test]
+    fn trapped_lists_only_priced_positions_with_a_haircut() {
+        let tokens = vec![
+            wallet_token("A", 5.0, "priced"),
+            wallet_token("B", 0.0, "priced"),
+            wallet_token("C", 0.0, "unpriced"),
+            wallet_token("D", 50.0, "priced"),
+            wallet_token("E", 1.0, "priced"),
+            wallet_token("F", 0.5, "priced"),
+        ];
+        let symbols = trapped(&tokens)
+            .into_iter()
+            .filter_map(|token| token.symbol)
+            .collect::<Vec<_>>();
+        assert_eq!(symbols, vec!["D", "A", "E"]);
+    }
+
+    #[tokio::test]
+    async fn server_errors_hide_upstream_detail() {
+        let response =
+            ApiError::internal("request to https://mainnet.helius-rpc.com/?api-key=SECRET failed")
+                .into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .expect("body");
+        let text = String::from_utf8_lossy(&body);
+        assert!(!text.contains("SECRET") && !text.contains("helius"));
+        let client = ApiError::bad_request("invalid_mint", "mint must be base58").into_response();
+        let body = axum::body::to_bytes(client.into_body(), 4096)
+            .await
+            .expect("body");
+        assert!(String::from_utf8_lossy(&body).contains("mint must be base58"));
+    }
+
     #[test]
     fn parses_fungible_das_assets_and_ignores_nfts() {
         let body = serde_json::json!({
