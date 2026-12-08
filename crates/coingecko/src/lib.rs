@@ -14,6 +14,7 @@ pub const TOKEN_TTL_SECONDS: u64 = 600;
 pub const POOL_TTL_SECONDS: u64 = 20;
 pub const TRADE_TTL_SECONDS: u64 = 30;
 pub const LIQUIDITY_EVENT_TTL_SECONDS: u64 = 60;
+pub const POOL_TRADES_TTL_SECONDS: u64 = 10;
 
 #[derive(Debug, Deserialize)]
 pub struct ApiResponse<T> {
@@ -31,6 +32,33 @@ pub struct Resource<T> {
     #[serde(rename = "type")]
     pub resource_type: String,
     pub attributes: T,
+    #[serde(default)]
+    pub relationships: Option<Relationships>,
+}
+
+/// JSON:API relationships. Pools carry `dex`, `base_token` and `quote_token`.
+#[derive(Debug, Default, Deserialize)]
+pub struct Relationships {
+    pub dex: Option<RelationshipLink>,
+    pub base_token: Option<RelationshipLink>,
+    pub quote_token: Option<RelationshipLink>,
+}
+#[derive(Debug, Deserialize)]
+pub struct RelationshipLink {
+    pub data: Option<RelationshipId>,
+}
+#[derive(Debug, Deserialize)]
+pub struct RelationshipId {
+    pub id: String,
+}
+impl Relationships {
+    pub fn dex_id(&self) -> Option<&str> {
+        self.dex
+            .as_ref()?
+            .data
+            .as_ref()
+            .map(|data| data.id.as_str())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -55,6 +83,8 @@ pub struct TokenInfoAttributes {
     pub holders: Option<Holders>,
     pub mint_authority: Option<String>,
     pub freeze_authority: Option<String>,
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -83,6 +113,26 @@ pub struct Holders {
 #[derive(Debug, Deserialize)]
 pub struct HolderDistribution {
     pub top_10: Option<String>,
+    #[serde(rename = "11_20")]
+    pub rank_11_20: Option<String>,
+    #[serde(rename = "21_40")]
+    pub rank_21_40: Option<String>,
+    pub rest: Option<String>,
+}
+
+/// `/onchain/networks/{network}/pools/{pool}/trades`, fields read from a live response.
+#[derive(Debug, Deserialize)]
+pub struct TradeAttributes {
+    pub tx_hash: String,
+    pub kind: String,
+    pub block_timestamp: String,
+    pub volume_in_usd: Option<String>,
+    pub from_token_address: Option<String>,
+    pub to_token_address: Option<String>,
+    pub price_from_in_usd: Option<String>,
+    pub price_to_in_usd: Option<String>,
+    #[serde(default)]
+    pub is_anomalous: Option<bool>,
 }
 #[derive(Debug, Deserialize)]
 pub struct VolumeUsd {
@@ -315,6 +365,17 @@ impl CoinGeckoClient {
         )
         .await
     }
+    pub async fn pool_trades(
+        &self,
+        network: &str,
+        pool: &str,
+    ) -> Result<ApiListResponse<Resource<TradeAttributes>>, ClientError> {
+        self.get_json(
+            &format!("/onchain/networks/{network}/pools/{pool}/trades"),
+            POOL_TRADES_TTL_SECONDS,
+        )
+        .await
+    }
     pub async fn liquidity_events(
         &self,
         network: &str,
@@ -355,5 +416,33 @@ mod tests {
         let parsed: ApiResponse<Resource<TokenInfoAttributes>> =
             serde_json::from_str(fixture).expect("fixture must decode");
         assert!(!parsed.data.attributes.address.is_empty());
+        let distribution = parsed
+            .data
+            .attributes
+            .holders
+            .and_then(|holders| holders.distribution_percentage)
+            .expect("fixture has a holder distribution");
+        assert!(distribution.top_10.is_some());
+        assert!(distribution.rank_11_20.is_some());
+        assert!(distribution.rank_21_40.is_some());
+        assert!(distribution.rest.is_some());
+    }
+
+    // Shapes copied from live responses on 2026-12-08.
+    #[test]
+    fn pool_relationships_and_trades_decode() {
+        let pools = r#"{"data":[{"id":"solana_58fz","type":"pool","attributes":{"address":"58fz","name":"VINE / SOL","reserve_in_usd":"1156161.6","token_price_usd":"0.0067","volume_usd":{"h24":"189243.6"},"pool_created_at":"2025-01-23T00:00:00Z"},"relationships":{"base_token":{"data":{"id":"solana_6AJc","type":"token"}},"quote_token":{"data":{"id":"solana_So11","type":"token"}},"dex":{"data":{"id":"raydium","type":"dex"}}}}]}"#;
+        let parsed: ApiListResponse<Resource<PoolAttributes>> =
+            serde_json::from_str(pools).expect("pools decode");
+        let relationships = parsed.data[0]
+            .relationships
+            .as_ref()
+            .expect("relationships");
+        assert_eq!(relationships.dex_id(), Some("raydium"));
+        let trades = r#"{"data":[{"id":"t1","type":"trade","attributes":{"block_number":1,"block_timestamp":"2026-12-08T21:54:00Z","from_token_address":"6AJc","from_token_amount":"32.5","is_anomalous":false,"kind":"sell","price_from_in_currency_token":"0.0001","price_from_in_usd":"0.0066","price_to_in_currency_token":"1","price_to_in_usd":"59.98","to_token_address":"So11","to_token_amount":"0.0035","tx_from_address":"abc","tx_hash":"hash1","volume_in_usd":"0.21"}}],"meta":{}}"#;
+        let parsed: ApiListResponse<Resource<TradeAttributes>> =
+            serde_json::from_str(trades).expect("trades decode");
+        assert_eq!(parsed.data[0].attributes.kind, "sell");
+        assert_eq!(parsed.data[0].attributes.tx_hash, "hash1");
     }
 }
