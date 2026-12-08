@@ -1,22 +1,36 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useAddressRouter } from "./use-address-router";
 
-const base58 = /^[1-9A-HJ-NP-Za-km-z]+$/;
-function validAddress(value: string) { return base58.test(value) && value.length >= 32 && value.length <= 44; }
-
-export function NavSearch() {
-  const router = useRouter();
+export function NavSearch({ onOpenPalette }: { onOpenPalette: () => void }) {
   const [value, setValue] = useState("");
-  const [kind, setKind] = useState<"wallet" | "token">("wallet");
-  const [invalid, setInvalid] = useState(false);
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const { state, submit, go, reset } = useAddressRouter(() => setValue(""));
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const address = value.trim();
-    if (!validAddress(address)) { setInvalid(true); return; }
-    setInvalid(false);
-    router.push(`/${kind}/${encodeURIComponent(address)}`);
+    void submit(value);
   }
-  return <form className="nav-search" onSubmit={submit}><label className="sr-only" htmlFor="nav-address">Search an address</label><select aria-label="Address type" value={kind} onChange={(event) => setKind(event.target.value as "wallet" | "token")}><option value="wallet">Wallet</option><option value="token">Token</option></select><input id="nav-address" value={value} onChange={(event) => { setValue(event.target.value); setInvalid(false); }} placeholder="Search an address" autoComplete="off" aria-invalid={invalid} /><button type="submit">Go</button>{invalid ? <span className="nav-search-error">Enter a valid Solana address</span> : null}</form>;
+  return (
+    <form className="nav-search" onSubmit={onSubmit} role="search">
+      <label className="sr-only" htmlFor="nav-address">Wallet or token address</label>
+      <input
+        id="nav-address"
+        value={value}
+        onChange={(event) => { setValue(event.target.value); reset(); }}
+        placeholder="Wallet or token address"
+        autoComplete="off"
+        spellCheck={false}
+        aria-invalid={state.status === "invalid"}
+        aria-describedby="nav-address-status"
+      />
+      <button type="button" className="kbd-hint" onClick={onOpenPalette} aria-label="Open command palette">⌘K</button>
+      <span id="nav-address-status" className="nav-search-status" aria-live="polite">
+        {state.status === "invalid" ? "That is not a Solana address." : null}
+        {state.status === "checking" ? "Checking the address." : null}
+        {state.status === "unresolved" ? (
+          <>We could not check it. Open as <button type="button" onClick={() => go("wallet", state.address)}>wallet</button> or <button type="button" onClick={() => go("token", state.address)}>token</button>.</>
+        ) : null}
+      </span>
+    </form>
+  );
 }
