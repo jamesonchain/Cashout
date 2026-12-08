@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Builds depth_registry with a fixed toolchain so devnet artifacts stay reproducible.
-# Anchor CLI 1.2.2 needs platform tools v1.57.
-# SBPF v0 is used because the SBPF v3 deployment feature gate
-# (BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC) is inactive on devnet as of 2026-12-08.
-# Check `solana feature status --url devnet` before moving to v3.
+# Anchor CLI 1.2.2 needs platform tools v1.57 and SBPF v3.
+# Devnet has SIMD-0500 active (B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g), which blocks
+# deployment of SBPF v0, v1 and v2 programs. Use the Solana 4.x CLI to read feature status;
+# the 3.1.x CLI reports stale gates.
 set -euo pipefail
 
 PLATFORM_TOOLS_VERSION="v1.57"
-SBPF_ARCH="v0"
-EXPECTED_E_FLAGS="0"
+SBPF_ARCH="v3"
+EXPECTED_E_FLAGS="3"
 PROGRAM_ID="4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ"
 
 cd "$(dirname "$0")/.."
