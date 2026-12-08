@@ -1,1 +1,67 @@
-.accuracy-period{color:var(--muted);font-size:12px;margin:25px 0 45px}.accuracy-chart-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:25px;margin-bottom:55px}.accuracy-chart-grid h2,.worst-samples h2,.how-measured h2{font-size:22px;letter-spacing:-.05em}.scatter-chart{display:block;width:100%;background:rgba(255,255,255,.02);margin-top:20px}.error-bars{height:260px;display:flex;align-items:flex-end;gap:4px;border-bottom:1px solid var(--line);padding:20px 0 0}.error-bars span{flex:1;min-width:4px;background:var(--red)}.worst-samples{margin-top:60px}.worst-row{display:grid;grid-template-columns:1.5fr repeat(4,1fr);gap:12px;border-bottom:1px solid var(--line);padding:14px 0;color:var(--muted);font-size:12px}.worst-row code{color:var(--paper)}.worst-row b{color:var(--red);font:12px var(--mono)}.how-measured{border-left:2px solid var(--violet);padding-left:16px;margin:60px 0 80px;color:var(--muted);max-width:650px}.how-measured h2{color:var(--paper)}@media(max-width:700px){.accuracy-chart-grid{display:block}.accuracy-chart-grid>div+div{margin-top:45px}.worst-row{grid-template-columns:1.5fr 1fr 1fr}.worst-row span:nth-child(4){display:none}.worst-row b{text-align:right}}
+/* Accuracy scoreboard */
+.accuracy-page{padding:40px 0 90px;display:grid;gap:28px}
+.accuracy-header{display:grid;gap:14px;max-width:900px}
+.accuracy-header .eyebrow{margin:0}
+.accuracy-header h1{margin:0;font-size:clamp(32px,4.6vw,58px);line-height:1.02;letter-spacing:-.045em}
+.accuracy-header .lede{margin:0;color:var(--muted);font-size:17px;line-height:1.55;max-width:680px}
+.score-row{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.score-row>div{display:grid;gap:10px;align-content:start;padding:22px 20px 22px 0}
+.score-row>div+div{padding-left:20px;border-left:1px solid var(--line)}
+.score-row strong{font:500 clamp(26px,3.2vw,40px)/1 var(--mono);letter-spacing:-.04em}
+.score-row .unit{font:400 14px var(--sans);color:var(--muted);letter-spacing:0;margin-left:6px}
+.score-row .timer{font-size:clamp(18px,2vw,24px);letter-spacing:-.02em}
+.score-row small{color:var(--muted);font-size:12px}
+.thin-note{margin:0;border-left:2px solid #d7b868;padding:4px 0 4px 16px;color:var(--paper);font-size:14px;line-height:1.6;max-width:900px}
+.chart-card{border:1px solid var(--line);border-radius:12px;padding:22px 22px 16px;background:var(--surface);min-width:0}
+.chart-head{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:14px}
+.chart-head h2{margin:0;font-size:18px;letter-spacing:-.02em}
+.chart-head span{color:var(--muted);font-size:12px;text-align:right}
+.chart-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.chart-readout{margin:10px 0 0;color:var(--muted);font-size:13px;line-height:1.5;min-height:20px}
+.chart-readout b{color:var(--paper);font-weight:500;font-family:var(--mono)}
+.chart-legend{display:flex;gap:18px;margin-top:10px;color:var(--muted);font-size:12px}
+.chart-legend i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+.chart-card svg{display:block;overflow:visible}
+.worst-table{width:100%;border-collapse:collapse;font-size:14px}
+.worst-table th,.worst-table td{text-align:right;padding:12px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.worst-table thead th{color:var(--muted);font-size:11px;font-weight:400;letter-spacing:.12em;text-transform:uppercase}
+.worst-table th:first-child,.worst-table td:first-child{text-align:left;padding-left:0}
+.worst-table th:last-child,.worst-table td:last-child{text-align:left;padding-right:0}
+.worst-table tbody th a{text-decoration:underline;text-underline-offset:3px}
+.worst-table .num{font-family:var(--mono)}
+.worst-table .miss{color:var(--red)}
+.how{max-width:760px}
+.how h2{font-size:22px;letter-spacing:-.03em;margin:0 0 12px}
+.how ol{margin:0;padding-left:20px;display:grid;gap:10px;color:var(--paper);line-height:1.55}
+.how p{color:var(--muted);line-height:1.55}
+
+/* Landing strip: latest predictions against Jupiter */
+.live-strip{border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -40px;padding:10px 0;display:flex;align-items:center;gap:18px;overflow:hidden;font-size:12px}
+.live-strip-label{flex:none;padding-left:40px;color:var(--muted);display:flex;align-items:center;gap:8px;white-space:nowrap}
+.live-strip-label a{text-decoration:underline;text-underline-offset:3px}
+.live-strip-track{flex:1;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
+.live-strip-row{display:flex;gap:28px;width:max-content;animation:strip-scroll 70s linear infinite}
+.live-strip:hover .live-strip-row,.live-strip:focus-within .live-strip-row{animation-play-state:paused}
+.strip-item{display:inline-flex;gap:8px;align-items:baseline;white-space:nowrap}
+.strip-item b{font-weight:600}
+.strip-item .num{font-family:var(--mono);color:var(--muted)}
+.strip-item .err{font-family:var(--mono);color:var(--paper)}
+@keyframes strip-scroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+
+@media(prefers-reduced-motion:reduce){.live-strip-row{animation:none}.live-strip-track{overflow-x:auto}}
+@media(max-width:860px){
+  .score-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .score-row>div:nth-child(3){padding-left:0;border-left:0}
+  .score-row>div:nth-child(n+3){border-top:1px solid var(--line)}
+  .chart-pair{grid-template-columns:1fr}
+  .chart-card{padding:18px 14px 12px}
+  .chart-head{display:grid;gap:4px}
+  .chart-head span{text-align:left}
+  .worst-table thead{display:none}
+  .worst-table,.worst-table tbody,.worst-table tr{display:block}
+  .worst-table tr{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;padding:14px 0;border-bottom:1px solid var(--line)}
+  .worst-table th,.worst-table td{border:0;padding:0;text-align:left;white-space:normal}
+  .worst-table tbody th{grid-column:1/-1}
+  .worst-table td:before{content:attr(data-label);display:block;color:var(--muted);font:11px var(--sans);letter-spacing:.08em;text-transform:uppercase;margin-bottom:2px}
+}
+@media(max-width:760px){.live-strip{margin:0 -20px;flex-direction:column;align-items:stretch;gap:8px}.live-strip-label{padding:0 20px;white-space:normal}}

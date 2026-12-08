@@ -221,16 +221,26 @@ struct AccuracyResponse {
     /// The twenty most recent accepted samples, newest first.
     latest_samples: Vec<AccuracySampleResponse>,
     rejected_samples: i64,
+    /// Count of rejected samples per recorded reason.
+    rejection_reasons: BTreeMap<String, i64>,
 }
 #[derive(Debug, Clone, Serialize, FromRow)]
 struct AccuracySampleResponse {
     mint: String,
+    symbol: Option<String>,
     size_usd: f64,
     predicted_exit_usd: f64,
     quoted_exit_usd: f64,
     error_bps: i32,
     dex: String,
     quote_at: String,
+}
+
+/// Nearest rank percentile on sorted values: the value at rank ceil(p/100 * n). The p90 can
+/// never fall below the median, even for two samples.
+fn nearest_rank(sorted: &[f64], percent: usize) -> f64 {
+    let rank = (sorted.len() * percent).div_ceil(100).max(1);
+    sorted[rank.min(sorted.len()) - 1]
 }
 
 fn metric(values: &[f64]) -> Metric {
@@ -245,8 +255,8 @@ fn metric(values: &[f64]) -> Metric {
     sorted.sort_by(f64::total_cmp);
     Metric {
         count: sorted.len(),
-        median_abs_error_bps: sorted[sorted.len() / 2],
-        p90_abs_error_bps: sorted[((sorted.len() - 1) * 90) / 100],
+        median_abs_error_bps: nearest_rank(&sorted, 50),
+        p90_abs_error_bps: nearest_rank(&sorted, 90),
     }
 }
 fn validate_mint(mint: &str) -> Result<(), ApiError> {
@@ -1086,7 +1096,7 @@ async fn stream_token(mut socket: WebSocket, coingecko: CoinGeckoClient, mint: S
     }
 }
 async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse>, ApiError> {
-    let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT mint, size_usd::double precision AS size_usd, predicted_exit_usd::double precision AS predicted_exit_usd, quoted_exit_usd::double precision AS quoted_exit_usd, error_bps, dex, quote_at::text AS quote_at FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
+    let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE ORDER BY a.quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let rows = sqlx::query_as::<_, ErrorRow>("SELECT size_bucket, dex, error_bps FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let all: Vec<f64> = rows.iter().map(|row| row.error_bps as f64).collect();
     let mut by_size: BTreeMap<String, Vec<f64>> = BTreeMap::new();
@@ -1102,12 +1112,15 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
             .push(row.error_bps as f64);
     }
     let summary = metric(&all);
-    let rejected_samples = sqlx::query_scalar::<_, i64>(
-        "SELECT count(*) FROM accuracy_samples WHERE accepted = FALSE",
+    let rejection_reasons: BTreeMap<String, i64> = sqlx::query_as::<_, (String, i64)>(
+        "SELECT coalesce(rejection_reason, 'unspecified'), count(*) FROM accuracy_samples WHERE accepted = FALSE GROUP BY 1",
     )
-    .fetch_one(&state.db)
+    .fetch_all(&state.db)
     .await
-    .map_err(|error| ApiError::internal(error.to_string()))?;
+    .map_err(|error| ApiError::internal(error.to_string()))?
+    .into_iter()
+    .collect();
+    let rejected_samples: i64 = rejection_reasons.values().sum();
     // detail arrives newest first.
     let period_start = detail.last().map(|sample| sample.quote_at.clone());
     let period_end = detail.first().map(|sample| sample.quote_at.clone());
@@ -1136,6 +1149,7 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
         worst_samples,
         latest_samples,
         rejected_samples,
+        rejection_reasons,
     }))
 }
 async fn discovery(
@@ -1278,7 +1292,13 @@ mod tests {
         let result = metric(&[10.0, 20.0, 30.0, 40.0, 50.0]);
         assert_eq!(result.count, 5);
         assert_eq!(result.median_abs_error_bps, 30.0);
-        assert_eq!(result.p90_abs_error_bps, 40.0);
+        assert_eq!(result.p90_abs_error_bps, 50.0);
+        let pair = metric(&[529.0, 561.0]);
+        assert_eq!(pair.median_abs_error_bps, 529.0);
+        assert_eq!(pair.p90_abs_error_bps, 561.0);
+        let ten = metric(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
+        assert_eq!(ten.median_abs_error_bps, 5.0);
+        assert_eq!(ten.p90_abs_error_bps, 9.0);
     }
     #[test]
     fn rejects_non_solana_mints() {

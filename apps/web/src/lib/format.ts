@@ -12,6 +12,10 @@ export function money(value: number): string {
   return Math.abs(safe) >= 100_000 ? usd0.format(safe) : usd2.format(safe);
 }
 
+export function wholeMoney(value: number): string {
+  return usd0.format(finite(value));
+}
+
 export function compactMoney(value: number): string {
   return compact.format(finite(value));
 }
