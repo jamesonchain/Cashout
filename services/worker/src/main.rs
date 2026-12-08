@@ -14,6 +14,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!(
             "depth registry keeper disabled; set KEEPER_ENABLED=true to enable signed updates"
         );
+        // Stay up as a service so Compose reports it running; exit cleanly on shutdown.
+        wait_for_shutdown().await?;
     }
+    Ok(())
+}
+
+async fn wait_for_shutdown() -> std::io::Result<()> {
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        result = tokio::signal::ctrl_c() => result?,
+        _ = terminate.recv() => {}
+    }
+    println!("worker shutting down");
     Ok(())
 }

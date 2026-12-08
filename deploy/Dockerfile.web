@@ -12,10 +12,11 @@ RUN pnpm --filter @cashout/web build
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production
-RUN corepack enable
-COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
-RUN corepack install && test "$(pnpm --version)" = "11.5.2"
+COPY --from=build /app/package.json /app/pnpm-workspace.yaml ./
 COPY --from=build /app/apps/web ./apps/web
 COPY --from=build /app/node_modules ./node_modules
+WORKDIR /app/apps/web
 EXPOSE 3000
-CMD ["pnpm", "--filter", "@cashout/web", "start"]
+# Run Next directly. pnpm 11 verifies and reinstalls dependencies before scripts,
+# which downloaded packages at container start.
+CMD ["./node_modules/.bin/next", "start", "-p", "3000"]
