@@ -35,7 +35,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let db = PgPool::connect(&database_url).await?;
     let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
     let program_id = Pubkey::from_str(PROGRAM_ID)?;
-    sqlx::migrate!("../../migrations").run(&db).await?;
     ensure_config(&rpc, payer.as_ref(), program_id)?;
     let interval = env::var("KEEPER_INTERVAL_SECONDS")
         .ok()
