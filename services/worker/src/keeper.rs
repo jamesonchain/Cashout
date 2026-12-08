@@ -11,12 +11,15 @@ use solana_sdk::{
     transaction::Transaction,
 };
 use solana_system_interface::program as system_program;
-use sqlx::{PgPool, Row};
+use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use std::{collections::BTreeMap, env, str::FromStr, sync::Arc, time::Duration};
 
 const PROGRAM_ID: &str = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ";
 const SIZES: [f64; 4] = [1_000.0, 5_000.0, 25_000.0, 100_000.0];
 const MAX_MINTS_PER_CYCLE: usize = 100;
+// Upper bounds per phase. A stalled network read is logged and the cycle moves on.
+const INGEST_TIMEOUT: Duration = Duration::from_secs(300);
+const DB_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct RegistryUpdate {
@@ -37,7 +40,15 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let payer = Arc::new(
         read_keypair_file(&keypair_path).map_err(|error| format!("keeper keypair: {error}"))?,
     );
-    let db = PgPool::connect(&database_url).await?;
+    let db = PgPoolOptions::new()
+        .max_connections(4)
+        .acquire_timeout(DB_TIMEOUT)
+        // Serverless Postgres drops idle sockets; recycle connections before that happens.
+        .idle_timeout(Duration::from_secs(120))
+        .max_lifetime(Duration::from_secs(900))
+        .connect(&database_url)
+        .await
+        .map_err(|_| "database connection failed")?;
     let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
     let program_id = Pubkey::from_str(PROGRAM_ID)?;
     ensure_config(&rpc, payer.as_ref(), program_id)?;
@@ -60,34 +71,49 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut cycle = 0_u64;
     loop {
         cycle += 1;
-        if let Some(client) = &ingest_client
-            && let Err(error) = ingest::run_once(&db, client, max_tokens).await
-        {
-            eprintln!("keeper: ingest failed: {error}");
+        if let Some(client) = &ingest_client {
+            match tokio::time::timeout(INGEST_TIMEOUT, ingest::run_once(&db, client, max_tokens))
+                .await
+            {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => eprintln!("keeper: ingest failed: {error}"),
+                Err(_) => eprintln!("keeper: ingest timed out"),
+            }
         }
-        let updates = collect_updates(&db).await?;
+        let updates = match tokio::time::timeout(DB_TIMEOUT, collect_updates(&db)).await {
+            Ok(Ok(updates)) => updates,
+            Ok(Err(error)) => {
+                eprintln!("keeper: cycle={cycle} reading snapshots failed: {error}");
+                Vec::new()
+            }
+            Err(_) => {
+                eprintln!("keeper: cycle={cycle} reading snapshots timed out");
+                Vec::new()
+            }
+        };
         let (mut confirmed, mut failed) = (0_u32, 0_u32);
         for update in updates {
             let mint = update.mint.to_string();
-            match submit_update(&rpc, payer.as_ref(), program_id, update) {
+            let record = match submit_update(&rpc, payer.as_ref(), program_id, update) {
                 Ok((signature, slot)) => {
                     confirmed += 1;
                     sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, $2, $3, now(), 'confirmed', NULL)")
-                        .bind(mint)
+                        .bind(mint.clone())
                         .bind(signature)
                         .bind(i64::try_from(slot).unwrap_or(i64::MAX))
-                        .execute(&db)
-                        .await?;
                 }
                 Err(error) => {
                     failed += 1;
                     eprintln!("keeper: update for {mint} failed: {error}");
                     sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, '', 0, now(), 'failed', $2)")
-                        .bind(mint)
+                        .bind(mint.clone())
                         .bind(error.to_string())
-                        .execute(&db)
-                        .await?;
                 }
+            };
+            match tokio::time::timeout(DB_TIMEOUT, record.execute(&db)).await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => eprintln!("keeper: recording {mint} failed: {error}"),
+                Err(_) => eprintln!("keeper: recording {mint} timed out"),
             }
         }
         println!("keeper: cycle={cycle} confirmed={confirmed} failed={failed}");

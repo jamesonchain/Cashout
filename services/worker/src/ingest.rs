@@ -25,6 +25,8 @@ const MULTI_BATCH: usize = 30;
 const MAX_RETRIES: u32 = 4;
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const CACHE_PREFIX: &str = "cashout:cg:v1:";
+/// A cache call that stalls is treated as a miss so a dead connection never blocks a run.
+const CACHE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// A response cache. Redis in production, memory in tests and as a fallback.
 pub trait ResponseCache: Send + Sync {
@@ -97,22 +99,29 @@ impl RedisKind for redis::RedisError {
 impl ResponseCache for RedisCache {
     async fn get(&self, key: &str) -> Option<Vec<u8>> {
         let mut connection = self.connection.lock().await;
-        redis::cmd("GET")
-            .arg(key)
-            .query_async::<Option<Vec<u8>>>(&mut *connection)
-            .await
-            .ok()
-            .flatten()
+        tokio::time::timeout(
+            CACHE_TIMEOUT,
+            redis::cmd("GET")
+                .arg(key)
+                .query_async::<Option<Vec<u8>>>(&mut *connection),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten()
     }
     async fn set(&self, key: &str, value: &[u8], ttl_seconds: u64) {
         let mut connection = self.connection.lock().await;
-        let _: Result<(), _> = redis::cmd("SET")
-            .arg(key)
-            .arg(value)
-            .arg("EX")
-            .arg(ttl_seconds)
-            .query_async(&mut *connection)
-            .await;
+        let _ = tokio::time::timeout(
+            CACHE_TIMEOUT,
+            redis::cmd("SET")
+                .arg(key)
+                .arg(value)
+                .arg("EX")
+                .arg(ttl_seconds)
+                .query_async::<()>(&mut *connection),
+        )
+        .await;
     }
 }
 

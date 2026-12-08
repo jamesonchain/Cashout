@@ -187,3 +187,18 @@ Step B done: added pool snapshot ingest in `services/worker/src/ingest.rs`, with
 The keeper now runs the ingest each cycle, builds each update from every pool in the mint's latest snapshot batch instead of one arbitrary pool, logs confirmed and failed counts per cycle, honours an optional `KEEPER_MAX_CYCLES`, and skips a token whose price rounds to zero micro USD instead of writing a made up minimum.
 
 Verification: 10 worker library tests including 6 ingest tests against a fake HTTP client (parsing, cache hits spend no calls, 429 backoff then success, persistent 429 stops the run, other errors skip one token, Retry-After and backoff cap), 4 keeper tests, workspace clippy with `-D warnings`, and `cargo fmt`.
+
+Step C done: migrations 1 to 3 are applied on the Neon database (migration 3 was pending and applied by the ingest binary). The ingest wrote 51 tracked tokens and 743 pools per refresh. The keeper created 51 `TokenDepth` accounts on devnet and ran 5 cycles in total: the first run finished cycle 1 with 51 confirmed and then stalled on a network read with no timeout, so the keeper now bounds every phase (ingest 300 s, database 30 s, Redis 3 s) and recycles idle Postgres connections. The rerun completed 4 cycles: 50 confirmed and 1 failed in cycle 1 (RPC simulation `Blockhash not found`, nothing landed on chain), then 51 confirmed and 0 failed in cycles 2, 3 and 4. Totals in `registry_updates`: 254 confirmed across 51 mints, 1 failed. The SDK decoded the VINE account at version 5 with mint, price and haircut curve intact.
+
+Program accounts on devnet: 52, one config and 51 `TokenDepth`. Examples:
+https://solscan.io/account/eYBh9aCszUyvHyLqBxhRAUn8N1nFLJxPcrZNgK7y1Vn?cluster=devnet
+https://solscan.io/account/2vRWJv1zYPdtMJzVatRDq4xrPyhLD6P7LxFb43Caq5cS?cluster=devnet
+https://solscan.io/account/38rr59r4FsWSq5nhYVZ2CuCDgcUPnhCRYPt5ess8ttrV?cluster=devnet
+https://solscan.io/account/3FKnPfau6WW4yZhfiuyPs9t2V8ePNrTw27UFP219Ymso?cluster=devnet
+https://solscan.io/account/3HhfBsyHTZhS6tCda1c4YgycApriVdMxGUuC4pJj2qEM?cluster=devnet
+
+Budget: 106 CoinGecko calls across two ingest refreshes (53 each: 2 token batch calls and 51 pool calls), 0 calls in cycles that found every mint fresh, 0 rate limited responses. Devnet SOL spent in Step C: 0.0301615 (4.476745823 to 4.446584323), mostly rent for the 51 accounts. At one refresh per 15 minutes for 51 mints the ingest would use about 5,100 calls per day if left running continuously.
+
+The `/registry` page now says "The devnet registry mirrors mainnet tokens with real mainnet depth data." Two existing bugs were fixed on the way: Solscan links pointed at mainnet and now carry `?cluster=devnet`, and `/v1/registry` returned every update row including failed ones with empty signatures; it now returns the latest confirmed update per mint. The API also sent no CORS headers, so every browser fetch from the web origin was blocked and client rendered pages showed the load error; it now allows GET from any origin. Screenshots at 1440 and 390 pixels: `docs/screenshots/registry-devnet-1440.png`, `docs/screenshots/registry-devnet-390.png`, no horizontal overflow.
+
+Open item: the local `.env` has `REDIS_URL=REDIS_URL="rediss://..."`, which is not a valid URL. The Step C runs used a local Redis through an inline override; the hosted Redis has not been exercised.
