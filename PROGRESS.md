@@ -1,5 +1,52 @@
 # Progress
 
+## Honest audit, 2026-12-08
+
+Plan stages are mapped to the sections below: plan Stage 1 engine core is the data layer in section Stage 1, plan Stage 2 engine is section Stage 2, and so on. Commands were run on main at 09ff98d with the API and web app running locally against the Neon database.
+
+| Plan stage | Status | Evidence | Missing |
+|---|---|---|---|
+| 1 Engine core (data layer) | done | `crates/coingecko/src/lib.rs` (typed models, token bucket, Redis cache, coalescing, retries), test `fixture_decodes`, `migrations/0001_initial.sql` to `0003_registry_attempts.sql` applied on Neon | Only one fixture test; the client's 429 retry is 3 attempts of 200 to 600 ms with no Retry-After |
+| 2 Engine | done | `crates/engine/src/lib.rs`, tests `invariants_hold` (property test), `curve_has_forty_points_and_is_non_increasing_in_rate`, `empty_pools_produce_all_stuck_value`, `docs/METHODOLOGY.md` | Fee is fixed at 30 bps and effective depth factor at 1.0 for every pool |
+| 3 Calibration | partial | `services/worker/src/bin/calibrate.rs`, tests `computes_error_in_basis_points`, `summarizes_median_and_p90`, `multiplier_is_guarded`; 308 samples in Neon, one day only (2026-12-05) | No scheduled daily run; `/v1/accuracy` mixes two passes (see Stage 3 correction); depth multiplier smoothing is tested but not fed back into the engine |
+| 4 API | done | `services/api/src/main.rs`, tests `metric_calculates_percentiles`, `rejects_non_solana_mints`; all `/v1` routes answer locally (route list below) | CORS was missing until 09ff98d, so browser reads failed before that; no HTTP level tests |
+| 5 Wallet payslip endpoint | done | `/v1/wallet/{address}` 200 in 2.6 s locally; tests `validates_wallet_public_keys`, `parses_fungible_das_assets_and_ignores_nfts` | Not checked against a wallet with many priced positions in this audit |
+| 6 Design system and landing page | partial | `apps/web/src/app/page.tsx`, `home-client.tsx`, `globals.css`; graphite and paper palette, `#4FC3A1` green, reduced motion rules | CLAUDE.md rule 9: no Geist or Geist Mono font (Arial and system monospace), `tabular-nums` appears in only 2 places |
+| 7A Shell | done | `components/`, `shell.css`, `docs/screenshots/substep-a-home-*.png`, Playwright `smoke.spec.ts` 2 passing | Fonts as above |
+| 7B Wallet | done | `wallet/[address]/page.tsx` server fetch, 200 locally | Screenshots were taken while the API was unavailable, so the populated state has no visual check |
+| 7C Token | done | `token/[mint]/page.tsx`, 200 locally with live data, client polling fallback loads without console errors | Populated screenshots missing for the same reason; the stream is a WebSocket and was not exercised in a browser here |
+| 7D Accuracy | done | `accuracy/page.tsx`, browser load with 0 console errors | Shows the mixed 257 sample data (Stage 3) |
+| 7E Developers and about | done | `developers/page.tsx` renders a live `/v1/accuracy` example, `about/page.tsx` 200 | None found |
+| 7F Share images | done | `wallet/[address]/opengraph-image.tsx` and `token/[mint]/opengraph-image.tsx` return 200 PNGs locally | None found |
+| 8A Program | done | `programs/depth_registry/src/lib.rs`, `strict-mint` feature, Anchor suite 6 passing in strict and devnet builds, Rust tests in both feature sets | anchor-lang 0.32.1 against CLI 1.2.2 version warning |
+| 8B Devnet deploy | done | Program `4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ` on devnet, config `2sggZaYiehHnCE4tmvQiF258ULWaV4tiVTqq1JEEz7xg`, upgrade signature in Step A | Not verified build; mainnet intentionally not deployed |
+| 8C Keeper | partial | `services/worker/src/keeper.rs`, `ingest.rs`, 4 keeper and 6 ingest tests, 51 `TokenDepth` accounts, 254 confirmed updates | Runs only when started by hand; Compose does not mount the keypair; no retry for transient RPC errors such as `Blockhash not found`; hosted Redis URL in `.env` is malformed |
+| 8D SDK and registry page | done | `packages/sdk/src/index.ts` decoded a live devnet account (version 5); `/registry` lists 51 mints with devnet Solscan links, screenshots `registry-devnet-*.png` | SDK has no unit test and is not covered by `pnpm typecheck` |
+
+Command results:
+
+| Command | Result |
+|---|---|
+| `pnpm install --frozen-lockfile` | pass, lockfile up to date, pnpm 11.5.2 |
+| `pnpm typecheck` | pass (web app only) |
+| `pnpm lint` | pass |
+| `pnpm test` | pass, 1 test in `apps/web/src/brand.test.ts` |
+| `cargo test --workspace` | pass, 25 tests |
+| `anchor test` | pass, 6 tests on the strict build |
+| `pnpm anchor:test` | pass, 6 tests on the strict build and 6 on the devnet build |
+| `pnpm --filter @cashout/web build` and `e2e` | pass, 2 Playwright tests |
+
+Routes, local API on 8080 and web on 3000:
+
+| Route | Result |
+|---|---|
+| `/healthz`, `/docs`, `/v1/wallet/{address}`, `/v1/accuracy`, `/v1/discovery`, `/v1/registry` | 200 |
+| `/v1/token/{mint}/exit` and `/curve` | 200 with `size_usd`, 400 `missing_size` without it, 400 for an invalid mint |
+| `/v1/token/{mint}/stream` | WebSocket; plain HTTP gets 400 as expected |
+| Web `/`, `/accuracy`, `/developers`, `/about`, `/registry`, `/wallet/{address}`, `/token/{mint}`, `/sitemap.xml`, `/robots.txt`, `/icon`, both share images | 200; browser loads of the seven pages show no console errors |
+| Web `/wallet/bad` | 200 with the invalid address message |
+| Web unknown path | 404 page |
+
 ## Stage 0
 Done: monorepo scaffold, Next.js app shell, Rust workspace, environment template, Docker Compose, CI, MIT license, and initial product identity.
 
@@ -20,6 +67,8 @@ Next: add the daily Jupiter calibration job and accuracy metrics.
 Done: official Jupiter quote contract verified, typed quote client at the current V1 endpoint, raw amount and API key handling, basis point error calculation, median and p90 summaries, guarded depth multiplier smoothing, live megafilter sampling across pump-fun and Solana ecosystem liquidity buckets, Postgres persistence for accepted and rejected samples, rejection when snapshot to quote age exceeds 15 seconds, and `/v1/accuracy` grouped by size bucket and DEX.
 
 Live pass on 2026-12-05: 50 tokens, 149 accepted size samples. Median absolute error 73.8 bps. P90 absolute error 797.7 bps. The live Jupiter USDC mint returned TOKEN_NOT_TRADABLE, so the pass used Jupiter's live USDT route and records that limitation in the worker source. No numbers were tuned.
+
+Audit correction (2026-12-08): the database holds 257 accepted samples, not 149. An earlier pass at 14:10 UTC left 108 accepted samples that were never marked rejected, and `/v1/accuracy` reads every accepted row, so the live scoreboard mixes both passes (median 63.0 bps, p90 778.4 bps on 257 samples). The 149 sample pass at 14:20 UTC alone reproduces the figures above: median 74.0 and p90 798.8 bps on the stored integer errors, against 73.8 and 797.7 computed before rounding.
 
 Worst tokens by maximum size error: the-callooor 7347 bps, delia 3704 bps, dacitycoin 3596 bps, jimmy-rustles 2920 bps, fitgirl-repacks 2076 bps. The pattern is consistent with thin or rapidly moving long-tail liquidity and the engine's indexed depth approximation diverging from Jupiter's route at larger sizes.
 
@@ -59,7 +108,7 @@ Next: polish the full product, add browser smoke tests, and run the accessibilit
 
 ## Stage 8
 
-Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth` PDAs seeded by `depth` and mint, authority only `upsert_depth`, bounded confidence and haircut validation, version increments, and `DepthUpdated` events. Added the generated Anchor IDL through the verified build, a TypeScript SDK with PDA derivation and safe account decoding, a real Anchor integration test that asserts unauthorized updates are rejected, a fail closed Rust keeper loop, and the `/registry` page with Solscan links and token exit links. The keeper reads the top 100 current pool snapshots, computes the four registry haircuts through the engine, signs idempotent updates, and runs every five minutes only when `KEEPER_ENABLED=true`.
+Done: added the Anchor `depth_registry` program with a `Config` PDA, `TokenDepth` PDAs seeded by `depth` and mint, authority only `upsert_depth`, bounded confidence and haircut validation, version increments, and `DepthUpdated` events. Added the generated Anchor IDL through the verified build, a TypeScript SDK with PDA derivation and safe account decoding, a real Anchor integration test that asserts unauthorized updates are rejected, a fail closed Rust keeper loop, and the `/registry` page with Solscan links and token exit links. The keeper reads the top 100 current pool snapshots (audit correction: no code wrote `pool_snapshots` until the 2026-12-08 ingest, and the keeper read one arbitrary pool per mint until the same date), computes the four registry haircuts through the engine, signs idempotent updates, and runs every five minutes only when `KEEPER_ENABLED=true`.
 
 Verification: Anchor build passed, SDK TypeScript check passed, web checks passed, Rust workspace tests, formatting, and clippy passed. The integration test is written and typechecked, but the local validator did not load the program account in this environment, so the runtime test currently fails before instruction execution with “program may not be used for executing instructions.” No devnet deployment or transaction was attempted. The Anchor generated warnings are from the installed CLI and crate version mismatch and do not fail the build.
 
@@ -143,13 +192,13 @@ Next: deploy the program to devnet only, initialize its config with the funded k
 
 ## Devnet deployment and live data continuation
 
-Done: the Anchor test harness is fixed and the full runtime matrix passes. The funded keeper wallet was verified outside the repo. A deployment attempt exposed two environment issues: the installed Solana CLI and platform tools were older than the current Anchor 1.2.2 recommendation, and the devnet RPC rejected the resulting SBPF executable. The local Agave toolchain was upgraded to Solana 4.1.2, but the active `cargo-build-sbf` remains on platform tools v1.54 and the devnet program account is not present. No claim of a devnet deployment or registry account creation is made. A stale failed deploy buffer created with the default wallet was moved to `/private/tmp/cashout-depth-registry-old-buffer.json`; its original authority must reclaim it manually.
+Done: the Anchor test harness is fixed and the full runtime matrix passes. The funded keeper wallet was verified outside the repo. A deployment attempt exposed two environment issues: the installed Solana CLI and platform tools were older than the current Anchor 1.2.2 recommendation, and the devnet RPC rejected the resulting SBPF executable. Solana 4.1.2 was installed, but the active CLI on PATH is still 3.1.10 (audit 2026-12-08), and the active `cargo-build-sbf` remains on platform tools v1.54 and the devnet program account is not present. No claim of a devnet deployment or registry account creation is made. A stale failed deploy buffer created with the default wallet was moved to `/private/tmp/cashout-depth-registry-old-buffer.json`; its original authority must reclaim it manually.
 
 Also done: the worker now ensures the config PDA exists, runs migrations, persists confirmed and failed registry attempts with status and error fields, and records confirmed signatures and slots. The API now cross checks CoinGecko authority fields with the Solana mint account through RPC. The token page renders the real stream and five second polling updates instead of discarding them.
 
 Verification: `NO_DNA=1 anchor test` passed with 4 tests before deployment work. Rust workspace tests, clippy with `-D warnings`, formatting, web lint, strict typecheck, Vitest, and `git diff --check` pass after these changes.
 
-Blocked: deploy the SBPF v3 artifact through a cluster compatible with the current platform tools, initialize config, and run the keeper against at least 50 real devnet token mints. The current database and tracked token set must also be available for that live run.
+Resolved on 2026-12-08, see the devnet finish pass below. Was blocked: deploy the SBPF v3 artifact through a cluster compatible with the current platform tools, initialize config, and run the keeper against at least 50 real devnet token mints. The current database and tracked token set must also be available for that live run.
 
 Secret and bundle verification: the `gitleaks` binary is not installed in this environment, so the repository used a supplemental tracked file scan for private key blocks, CoinGecko headers, and server only variable assignments. It found zero tracked hits. The production Next build passed, and scanning `.next` found zero server only variable names or CoinGecko headers. The generated web bundle contains no backend credentials.
 
