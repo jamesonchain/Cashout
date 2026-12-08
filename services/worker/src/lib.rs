@@ -128,6 +128,12 @@ pub struct AccuracySummary {
     pub p90_abs_error_bps: f64,
 }
 
+/// Nearest rank percentile on sorted values, matching the API scoreboard.
+fn nearest_rank(sorted: &[f64], percent: usize) -> f64 {
+    let rank = (sorted.len() * percent).div_ceil(100).max(1);
+    sorted[rank.min(sorted.len()) - 1]
+}
+
 pub fn summarize(samples: &[AccuracySample]) -> AccuracySummary {
     let mut errors: Vec<f64> = samples.iter().map(AccuracySample::error_bps).collect();
     errors.sort_by(f64::total_cmp);
@@ -140,8 +146,8 @@ pub fn summarize(samples: &[AccuracySample]) -> AccuracySummary {
     }
     AccuracySummary {
         count: errors.len(),
-        median_abs_error_bps: errors[errors.len() / 2],
-        p90_abs_error_bps: errors[((errors.len() - 1) * 90) / 100],
+        median_abs_error_bps: nearest_rank(&errors, 50),
+        p90_abs_error_bps: nearest_rank(&errors, 90),
     }
 }
 
@@ -178,6 +184,8 @@ mod tests {
         let summary = summarize(&samples);
         assert_eq!(summary.count, 10);
         assert!(summary.p90_abs_error_bps >= summary.median_abs_error_bps);
+        assert!((summary.median_abs_error_bps - 500.0).abs() < 1e-6);
+        assert!((summary.p90_abs_error_bps - 900.0).abs() < 1e-6);
     }
     #[test]
     fn multiplier_is_guarded() {

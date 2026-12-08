@@ -13,9 +13,9 @@ export type ExitData = { mint: string; token_name: string; token_symbol: string;
 export type Trade = { tx_hash: string; kind: string; volume_usd: number | null; price_usd: number | null; block_timestamp: string };
 export type TradesData = { mint: string; pool_address: string; trades: Trade[]; source: string };
 
-export type AccuracySample = { mint: string; size_usd: number; predicted_exit_usd: number; quoted_exit_usd: number; error_bps: number; dex: string; quote_at: string };
+export type AccuracySample = { mint: string; symbol: string | null; size_usd: number; predicted_exit_usd: number; quoted_exit_usd: number; error_bps: number; dex: string; quote_at: string };
 export type Metric = { count: number; median_abs_error_bps: number; p90_abs_error_bps: number };
-export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number };
+export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number; rejection_reasons: Record<string, number> };
 
 export type DiscoveryToken = { mint: string; symbol: string; name: string };
 
