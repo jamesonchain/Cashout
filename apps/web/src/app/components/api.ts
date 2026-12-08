@@ -1,14 +1,36 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
 
-export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; paper_usd: number; take_home_usd: number; haircut_usd: number; status: "priced" | "unpriced" };
-export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: { stuck_usd: number; fees_usd: number; price_impact_usd: number }; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; total_positions: number; truncated_count: number; source: string };
-export type ExitPoint = { size_usd: number; exit_usd: number; haircut_pct: number };
-export type ExitData = { mint: string; token_name: string; token_symbol: string; spot_price_usd: number; paper_usd: number; exit_usd: number; haircut_pct: number; deductions: { stuck_usd: number; fees_usd: number; price_impact_usd: number }; max_clean_exit_usd: number; curve: ExitPoint[]; time_to_exit_hours: number; slow_exit_take_home_usd: number; confidence: number; flags: Record<string, boolean | number>; pools: { dex: string; pair: string; liquidity_usd: number; volume_24h_usd: number; depth_share_pct: number }[]; holder_count: number | null; top_10_holder_share: number | null };
-export type AccuracySample = { mint: string; size_usd: number; predicted_exit_usd: number; quoted_exit_usd: number; error_bps: number; dex: string; quote_at: string };
-export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, { count: number; median_abs_error_bps: number; p90_abs_error_bps: number }>; by_dex: Record<string, { count: number; median_abs_error_bps: number; p90_abs_error_bps: number }>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[] };
+export type Deductions = { stuck_usd: number; fees_usd: number; price_impact_usd: number };
 
-export async function getApi<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`);
+export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; decimals: number; paper_usd: number; take_home_usd: number; haircut_usd: number; stuck_usd: number; fees_usd: number; price_impact_usd: number; status: "priced" | "unpriced" };
+export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: Deductions; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; total_positions: number; truncated_count: number; source: string };
+
+export type ExitPoint = { size_usd: number; exit_usd: number; haircut_pct: number; stuck_usd: number; fees_usd: number; price_impact_usd: number };
+export type TokenFlags = { lp_removed_24h_pct: number | null; thin_pool: boolean; single_pool_dependence: boolean; churn: boolean; pool_age_under_3_days: boolean; holder_concentration: boolean | null; mint_authority_active: boolean; freeze_authority_active: boolean; tokenized_stock: boolean };
+export type PoolSummary = { pool_address: string; dex: string; pair: string; liquidity_usd: number; volume_24h_usd: number; depth_share_pct: number; created_at: string | null };
+export type HolderDistribution = { top_10: number | null; rank_11_20: number | null; rank_21_40: number | null; rest: number | null };
+export type ExitData = { mint: string; token_name: string; token_symbol: string; spot_price_usd: number; paper_usd: number; exit_usd: number; haircut_pct: number; deductions: Deductions; max_clean_exit_usd: number; largest_clean_exit_usd: number; total_liquidity_usd: number; curve_min_usd: number; curve_max_usd: number; curve: ExitPoint[]; time_to_exit_hours: number; slow_exit_take_home_usd: number; hourly_slice_usd: number; confidence: number; flags: TokenFlags; pools: PoolSummary[]; holder_count: number | null; top_10_holder_share: number | null; holder_distribution: HolderDistribution | null };
+export type Trade = { tx_hash: string; kind: string; volume_usd: number | null; price_usd: number | null; block_timestamp: string };
+export type TradesData = { mint: string; pool_address: string; trades: Trade[]; source: string };
+
+export type AccuracySample = { mint: string; size_usd: number; predicted_exit_usd: number; quoted_exit_usd: number; error_bps: number; dex: string; quote_at: string };
+export type Metric = { count: number; median_abs_error_bps: number; p90_abs_error_bps: number };
+export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number };
+
+export type DiscoveryToken = { mint: string; symbol: string; name: string };
+
+export async function getApi<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_URL}${path}`, init);
   if (!response.ok) throw new Error("The data service did not return a result.");
   return response.json() as Promise<T>;
+}
+
+/** Server side fetch that returns null instead of throwing, so pages can render an honest state. */
+export async function getApiOrNull<T>(path: string, revalidateSeconds = 0): Promise<T | null> {
+  try {
+    const response = await fetch(`${API_URL}${path}`, revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" });
+    return response.ok ? ((await response.json()) as T) : null;
+  } catch {
+    return null;
+  }
 }
