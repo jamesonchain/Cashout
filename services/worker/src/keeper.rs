@@ -1,5 +1,6 @@
 use anchor_lang::{InstructionData, ToAccountMetas};
 use cashout_engine::{ExitInput, PoolSnapshot, estimate};
+use cashout_worker::ingest;
 use depth_registry::{UpsertDepthArgs, accounts, instruction};
 use solana_client::rpc_client::RpcClient;
 use solana_sdk::{
@@ -11,11 +12,13 @@ use solana_sdk::{
 };
 use solana_system_interface::program as system_program;
 use sqlx::{PgPool, Row};
-use std::{env, str::FromStr, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, env, str::FromStr, sync::Arc, time::Duration};
 
 const PROGRAM_ID: &str = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ";
 const SIZES: [f64; 4] = [1_000.0, 5_000.0, 25_000.0, 100_000.0];
+const MAX_MINTS_PER_CYCLE: usize = 100;
 
+#[derive(Debug)]
 struct RegistryUpdate {
     mint: Pubkey,
     spot_price_micro_usd: u64,
@@ -42,12 +45,33 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(300);
+    // Optional bound for supervised runs. Unset means run forever.
+    let max_cycles = env::var("KEEPER_MAX_CYCLES")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok());
+    let ingest_client = match ingest::client_from_env().await {
+        Ok(client) => Some(client),
+        Err(error) => {
+            eprintln!("keeper: pool ingest disabled: {error}");
+            None
+        }
+    };
+    let max_tokens = ingest::max_tokens_from_env();
+    let mut cycle = 0_u64;
     loop {
+        cycle += 1;
+        if let Some(client) = &ingest_client
+            && let Err(error) = ingest::run_once(&db, client, max_tokens).await
+        {
+            eprintln!("keeper: ingest failed: {error}");
+        }
         let updates = collect_updates(&db).await?;
+        let (mut confirmed, mut failed) = (0_u32, 0_u32);
         for update in updates {
             let mint = update.mint.to_string();
-            match submit_update_with_retry(&rpc, payer.as_ref(), program_id, update) {
+            match submit_update(&rpc, payer.as_ref(), program_id, update) {
                 Ok((signature, slot)) => {
+                    confirmed += 1;
                     sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, $2, $3, now(), 'confirmed', NULL)")
                         .bind(mint)
                         .bind(signature)
@@ -56,6 +80,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                         .await?;
                 }
                 Err(error) => {
+                    failed += 1;
+                    eprintln!("keeper: update for {mint} failed: {error}");
                     sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, '', 0, now(), 'failed', $2)")
                         .bind(mint)
                         .bind(error.to_string())
@@ -64,74 +90,102 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
+        println!("keeper: cycle={cycle} confirmed={confirmed} failed={failed}");
+        if max_cycles.is_some_and(|limit| cycle >= limit) {
+            return Ok(());
+        }
         tokio::time::sleep(Duration::from_secs(interval)).await;
     }
 }
 
+/// One row of the latest snapshot batch for a mint.
+struct SnapshotRow {
+    mint: String,
+    price_usd: Option<f64>,
+    reserve_usd: f64,
+    volume_24h_usd: f64,
+}
+
 async fn collect_updates(db: &PgPool) -> Result<Vec<RegistryUpdate>, Box<dyn std::error::Error>> {
-    let rows = sqlx::query("SELECT DISTINCT ON (mint) mint, price_usd::text, reserve_usd::text, volume_24h_usd::text FROM pool_snapshots WHERE price_usd IS NOT NULL ORDER BY mint, captured_at DESC LIMIT 100")
-        .fetch_all(db).await?;
-    let mut updates = Vec::new();
+    // Every pool from each mint's most recent ingest batch, not one arbitrary pool.
+    let rows = sqlx::query("SELECT p.mint, p.price_usd::text AS price_usd, p.reserve_usd::text AS reserve_usd, p.volume_24h_usd::text AS volume_24h_usd FROM pool_snapshots p JOIN (SELECT mint, max(captured_at) AS at FROM pool_snapshots GROUP BY mint) latest ON latest.mint = p.mint AND latest.at = p.captured_at ORDER BY p.mint")
+        .fetch_all(db)
+        .await?;
+    let parse = |row: &sqlx::postgres::PgRow, column: &str| {
+        row.try_get::<Option<String>, _>(column)
+            .ok()
+            .flatten()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite())
+    };
+    let rows = rows
+        .iter()
+        .filter_map(|row| {
+            Some(SnapshotRow {
+                mint: row.try_get::<String, _>("mint").ok()?,
+                price_usd: parse(row, "price_usd"),
+                reserve_usd: parse(row, "reserve_usd").unwrap_or(0.0),
+                volume_24h_usd: parse(row, "volume_24h_usd").unwrap_or(0.0),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(build_updates(&rows))
+}
+
+fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
+    let mut by_mint: BTreeMap<&str, (Option<f64>, Vec<PoolSnapshot>)> = BTreeMap::new();
     for row in rows {
-        let mint = match row
-            .try_get::<String, _>("mint")
-            .ok()
-            .and_then(|value| Pubkey::from_str(&value).ok())
-        {
-            Some(value) => value,
-            None => continue,
-        };
-        let spot = row
-            .try_get::<String, _>("price_usd")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite() && *value > 0.0);
-        let reserve = row
-            .try_get::<String, _>("reserve_usd")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .unwrap_or(0.0);
-        let volume = row
-            .try_get::<String, _>("volume_24h_usd")
-            .ok()
-            .and_then(|value| value.parse::<f64>().ok())
-            .unwrap_or(0.0);
-        let spot = match spot {
-            Some(value) => value,
-            None => continue,
-        };
-        let pools = vec![PoolSnapshot {
-            reserve_usd: reserve,
-            fee_bps: 30.0,
-            effective_depth_factor: 1.0,
-            volume_24h_usd: volume,
-        }];
-        let haircut_bps = SIZES.map(|size| {
-            let result = estimate(&ExitInput {
+        let entry = by_mint.entry(row.mint.as_str()).or_default();
+        if entry.0.is_none() {
+            entry.0 = row.price_usd.filter(|price| *price > 0.0);
+        }
+        if row.reserve_usd > 0.0 {
+            entry.1.push(PoolSnapshot {
+                reserve_usd: row.reserve_usd,
+                fee_bps: 30.0,
+                effective_depth_factor: 1.0,
+                volume_24h_usd: row.volume_24h_usd,
+            });
+        }
+    }
+    by_mint
+        .into_iter()
+        .filter_map(|(mint, (spot, pools))| {
+            let mint = Pubkey::from_str(mint).ok()?;
+            let spot = spot?;
+            // The program stores price in whole micro USD and rejects zero. A price that
+            // rounds to zero is skipped rather than written as a made up minimum.
+            let spot_price_micro_usd = (spot * 1_000_000.0).round();
+            if pools.is_empty() || spot_price_micro_usd < 1.0 {
+                return None;
+            }
+            let haircut_bps = SIZES.map(|size| {
+                let result = estimate(&ExitInput {
+                    spot_price_usd: spot,
+                    position_usd: size,
+                    pools: pools.clone(),
+                    flags: Default::default(),
+                });
+                (result.haircut_pct * 100.0).round().clamp(0.0, 10_000.0) as u16
+            });
+            let clean = estimate(&ExitInput {
                 spot_price_usd: spot,
-                position_usd: size,
+                position_usd: 100_000.0,
                 pools: pools.clone(),
                 flags: Default::default(),
-            });
-            (result.haircut_pct * 100.0).round().clamp(0.0, 10_000.0) as u16
-        });
-        let clean = estimate(&ExitInput {
-            spot_price_usd: spot,
-            position_usd: 100_000.0,
-            pools: pools.clone(),
-            flags: Default::default(),
+            })
+            .max_clean_exit_usd;
+            Some(RegistryUpdate {
+                mint,
+                spot_price_micro_usd: spot_price_micro_usd as u64,
+                haircut_bps,
+                max_clean_exit_usd: clean.round().max(0.0) as u64,
+                confidence: 50,
+                flags: 0,
+            })
         })
-        .max_clean_exit_usd;
-        updates.push(RegistryUpdate {
-            mint,
-            spot_price_micro_usd: (spot * 1_000_000.0).round().max(0.0) as u64,
-            haircut_bps,
-            max_clean_exit_usd: clean.round().max(0.0) as u64,
-            confidence: 50,
-            flags: 0,
-        });
-    }
-    Ok(updates)
+        .take(MAX_MINTS_PER_CYCLE)
+        .collect()
 }
 
 fn ensure_config(
@@ -166,7 +220,7 @@ fn ensure_config(
     Ok(())
 }
 
-fn submit_update_with_retry(
+fn submit_update(
     rpc: &RpcClient,
     payer: &Keypair,
     program_id: Pubkey,
@@ -207,4 +261,63 @@ fn submit_update_with_retry(
     );
     let signature = rpc.send_and_confirm_transaction(&transaction)?;
     Ok((signature.to_string(), args.updated_slot))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINT_A: &str = "6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump";
+    const MINT_B: &str = "2qEHjDLDLbuBgRYvsxhc5D6uDWAivNFZGan56P1tpump";
+
+    fn row(mint: &str, price: Option<f64>, reserve: f64) -> SnapshotRow {
+        SnapshotRow {
+            mint: mint.to_owned(),
+            price_usd: price,
+            reserve_usd: reserve,
+            volume_24h_usd: 10_000.0,
+        }
+    }
+
+    #[test]
+    fn every_pool_in_the_batch_adds_depth() {
+        let one = build_updates(&[row(MINT_A, Some(0.01), 50_000.0)]);
+        let three = build_updates(&[
+            row(MINT_A, Some(0.01), 50_000.0),
+            row(MINT_A, Some(0.01), 400_000.0),
+            row(MINT_A, Some(0.01), 20_000.0),
+        ]);
+        assert_eq!(one.len(), 1);
+        assert_eq!(three.len(), 1);
+        assert!(three[0].haircut_bps[3] < one[0].haircut_bps[3]);
+        assert!(three[0].max_clean_exit_usd >= one[0].max_clean_exit_usd);
+    }
+
+    #[test]
+    fn curves_are_nondecreasing_and_bounded() {
+        let updates = build_updates(&[row(MINT_A, Some(0.0067), 30_000.0)]);
+        let curve = updates[0].haircut_bps;
+        assert!(curve.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert!(curve.iter().all(|value| *value <= 10_000));
+        assert_eq!(updates[0].spot_price_micro_usd, 6_700);
+    }
+
+    #[test]
+    fn skips_mints_without_price_pools_or_a_valid_key() {
+        let updates = build_updates(&[
+            row(MINT_A, None, 50_000.0),
+            row(MINT_B, Some(1.0), 0.0),
+            row("not-a-key", Some(1.0), 50_000.0),
+        ]);
+        assert!(updates.is_empty());
+    }
+
+    #[test]
+    fn prices_below_one_micro_usd_are_skipped_not_rounded_up() {
+        assert!(build_updates(&[row(MINT_A, Some(0.000_000_01), 50_000.0)]).is_empty());
+        assert_eq!(
+            build_updates(&[row(MINT_A, Some(0.000_003), 50_000.0)])[0].spot_price_micro_usd,
+            3
+        );
+    }
 }

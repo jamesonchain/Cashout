@@ -1,4 +1,5 @@
 use cashout_engine::{ExitInput, PoolSnapshot, RiskFlags, estimate};
+use cashout_worker::cg::{NETWORK, PoolEnvelope, PoolResource, ReqwestTransport, cg_get};
 use cashout_worker::{AccuracySample, JupiterClient, QuoteResponse, summarize};
 use reqwest::Client;
 use serde::Deserialize;
@@ -7,11 +8,9 @@ use std::collections::{HashMap, HashSet};
 use std::env;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const CG_BASE: &str = "https://pro-api.coingecko.com/api/v3";
 // Jupiter currently returns TOKEN_NOT_TRADABLE for the documented USDC mint in this environment.
 // USDT is the live dollar stablecoin route used for this calibration pass.
 const OUTPUT_STABLE_MINT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
-const NETWORK: &str = "solana";
 
 #[derive(Debug, Deserialize)]
 struct CoinList {
@@ -34,23 +33,6 @@ struct TokenResource {
 struct TokenAttrs {
     decimals: u8,
     price_usd: Option<String>,
-}
-#[derive(Debug, Deserialize)]
-struct PoolEnvelope {
-    data: Vec<PoolResource>,
-}
-#[derive(Debug, Deserialize)]
-struct PoolResource {
-    attributes: PoolAttrs,
-}
-#[derive(Debug, Deserialize)]
-struct PoolAttrs {
-    reserve_in_usd: Option<String>,
-    volume_usd: Option<VolumeUsd>,
-}
-#[derive(Debug, Deserialize)]
-struct VolumeUsd {
-    h24: Option<String>,
 }
 
 #[derive(Debug)]
@@ -81,26 +63,6 @@ fn now_secs() -> Result<i64, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_secs() as i64)
-        .map_err(|error| error.to_string())
-}
-
-async fn cg_get<T: serde::de::DeserializeOwned>(
-    client: &Client,
-    key: &str,
-    path: &str,
-    query: &[(&str, String)],
-) -> Result<T, String> {
-    client
-        .get(format!("{CG_BASE}{path}"))
-        .header("x-cg-pro-api-key", key)
-        .query(query)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?
-        .error_for_status()
-        .map_err(|error| error.to_string())?
-        .json()
-        .await
         .map_err(|error| error.to_string())
 }
 
@@ -166,14 +128,14 @@ async fn main() -> Result<(), String> {
         .timeout(Duration::from_secs(12))
         .build()
         .map_err(|error| error.to_string())?;
+    let cg = ReqwestTransport::new(http, cg_key);
     let mut megafilter_order = Vec::new();
     let mut megafilter_ids = HashSet::new();
     for category in ["pump-fun", "solana-ecosystem"] {
         for order in ["volume_desc", "volume_asc"] {
             for page in 1..=25 {
                 let megafilter: Vec<MegaCoin> = cg_get(
-                    &http,
-                    &cg_key,
+                    &cg,
                     "/coins/megafilter",
                     &[
                         ("vs_currency", "usd".to_owned()),
@@ -195,8 +157,7 @@ async fn main() -> Result<(), String> {
         }
     }
     let coin_list: Vec<CoinList> = cg_get(
-        &http,
-        &cg_key,
+        &cg,
         "/coins/list",
         &[
             ("include_platform", "true".to_owned()),
@@ -234,8 +195,7 @@ async fn main() -> Result<(), String> {
         }
         let snapshot_started = Instant::now();
         let token: TokenEnvelope = match cg_get(
-            &http,
-            &cg_key,
+            &cg,
             &format!("/onchain/networks/{NETWORK}/tokens/{mint}"),
             &[],
         )
@@ -261,8 +221,7 @@ async fn main() -> Result<(), String> {
             }
         };
         let pools: PoolEnvelope = match cg_get(
-            &http,
-            &cg_key,
+            &cg,
             &format!("/onchain/networks/{NETWORK}/tokens/{mint}/pools"),
             &[],
         )
