@@ -33,3 +33,22 @@ The slow exit estimate uses no more than 10 percent of hourly indexed volume per
 - Liquidity can move between snapshots.
 - A Jupiter quote can differ because it uses current routing state while Cashout uses indexed snapshots.
 - SOL and stablecoin wallet holdings use the product rule of zero haircut; this is a display rule, not a claim about execution risk.
+
+## Risk flags
+
+Flags sit beside the estimate. They never change the deduction numbers. Thresholds live in `services/api/src/market.rs`.
+
+| Flag | Rule |
+|---|---|
+| Thin pool | Total indexed liquidity across the token's pools is below 50,000 USD. |
+| Single pool dependence | The deepest pool holds at least 80 percent of indexed liquidity. |
+| Churn | 24 hour volume across pools is more than five times total liquidity. |
+| Young pool | The deepest pool was created less than 72 hours ago, from CoinGecko `pool_created_at`. |
+| Holder concentration | The top ten holders hold more than 50 percent, from CoinGecko holder distribution. Unknown when CoinGecko returns no distribution. |
+| Mint or freeze authority | The mint account on Solana mainnet, or CoinGecko token info, shows an active authority. |
+| Tokenized stock | A CoinGecko category on the token contains the word stock. Authorities are expected for these tokens and the UI says so. |
+| LP removed in 24 hours | Reported as unknown. CoinGecko answers "Liquidity events are not tracked for this network or DEX" for the Solana pools checked on 2026-12-08, so no number is shown rather than a guessed zero. |
+
+## Simulator curve
+
+The token response carries 64 log spaced sizes from 10 USD to three times total indexed liquidity, each with its own stuck value, pool fees and price impact, so the client can interpolate any slider position without another request. `largest_clean_exit_usd` is the largest sale that keeps at least 98 percent of spot regardless of the requested size; `max_clean_exit_usd` remains capped by the requested size.

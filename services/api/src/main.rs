@@ -10,7 +10,10 @@ use axum::{
 };
 use base64::Engine;
 use cashout_coingecko::CoinGeckoClient;
-use cashout_engine::{ExitInput, PoolSnapshot, RiskFlags, estimate};
+use cashout_engine::{
+    ExitInput, PoolSnapshot, RiskFlags, detailed_curve, estimate, largest_clean_exit_usd,
+    simulator_max_usd,
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool};
@@ -22,6 +25,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tracing::info;
+
+mod market;
 
 #[derive(Clone)]
 struct AppState {
@@ -95,7 +100,19 @@ struct CurvePointResponse {
     size_usd: f64,
     exit_usd: f64,
     haircut_pct: f64,
+    stuck_usd: f64,
+    fees_usd: f64,
+    price_impact_usd: f64,
 }
+#[derive(Serialize)]
+struct HolderDistributionResponse {
+    top_10: Option<f64>,
+    rank_11_20: Option<f64>,
+    rank_21_40: Option<f64>,
+    rest: Option<f64>,
+}
+const CURVE_MIN_USD: f64 = 10.0;
+const CURVE_POINTS: usize = 64;
 #[derive(Serialize)]
 struct ExitResponse {
     mint: String,
@@ -106,37 +123,25 @@ struct ExitResponse {
     exit_usd: f64,
     haircut_pct: f64,
     deductions: DeductionsResponse,
+    /// Clean exit limit for the requested size; never above that size.
     max_clean_exit_usd: f64,
+    /// Largest sale that keeps at least 98 percent of spot, for any size.
+    largest_clean_exit_usd: f64,
+    total_liquidity_usd: f64,
+    curve_min_usd: f64,
+    curve_max_usd: f64,
+    /// Log spaced points from curve_min_usd to curve_max_usd with deductions at each size.
     curve: Vec<CurvePointResponse>,
     time_to_exit_hours: f64,
     slow_exit_take_home_usd: f64,
+    hourly_slice_usd: f64,
     confidence: u8,
-    flags: RiskFlagsResponse,
-    pools: Vec<PoolSummaryResponse>,
+    flags: market::Flags,
+    pools: Vec<market::PoolSummary>,
     holder_count: Option<u64>,
     top_10_holder_share: Option<f64>,
+    holder_distribution: Option<HolderDistributionResponse>,
 }
-#[derive(Serialize)]
-struct PoolSummaryResponse {
-    dex: String,
-    pair: String,
-    liquidity_usd: f64,
-    volume_24h_usd: f64,
-    depth_share_pct: f64,
-}
-#[derive(Serialize)]
-struct RiskFlagsResponse {
-    lp_removed_24h_pct: f64,
-    thin_pool: bool,
-    single_pool_dependence: bool,
-    churn: bool,
-    pool_age_under_3_days: bool,
-    holder_concentration: bool,
-    mint_authority_active: bool,
-    freeze_authority_active: bool,
-    tokenized_stock: bool,
-}
-
 #[derive(Debug, Clone, Serialize)]
 struct WalletTokenResponse {
     mint: String,
@@ -202,9 +207,15 @@ struct AccuracyResponse {
     last_run_at: Option<String>,
     period_start: Option<String>,
     period_end: Option<String>,
+    /// Every accepted sample, oldest first. Used for the scatter and the error over time chart.
     samples_detail: Vec<AccuracySampleResponse>,
+    /// The ten largest errors, shown openly.
+    worst_samples: Vec<AccuracySampleResponse>,
+    /// The twenty most recent accepted samples, newest first.
+    latest_samples: Vec<AccuracySampleResponse>,
+    rejected_samples: i64,
 }
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Clone, Serialize, FromRow)]
 struct AccuracySampleResponse {
     mint: String,
     size_usd: f64,
@@ -267,20 +278,6 @@ fn requested_size(query: &SizeQuery) -> Result<f64, ApiError> {
     }
     Ok(size)
 }
-fn risk_flags() -> RiskFlagsResponse {
-    RiskFlagsResponse {
-        lp_removed_24h_pct: 0.0,
-        thin_pool: false,
-        single_pool_dependence: false,
-        churn: false,
-        pool_age_under_3_days: false,
-        holder_concentration: false,
-        mint_authority_active: false,
-        freeze_authority_active: false,
-        tokenized_stock: false,
-    }
-}
-
 #[derive(Deserialize)]
 struct RpcAccountInfoResponse {
     result: Option<RpcAccountResult>,
@@ -333,6 +330,12 @@ async fn onchain_authorities(
     Some((mint_authority_active, freeze_authority_active))
 }
 
+fn parse_number(value: Option<&str>) -> Option<f64> {
+    value
+        .and_then(|text| text.parse::<f64>().ok())
+        .filter(|number| number.is_finite())
+}
+
 async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitResponse, ApiError> {
     validate_mint(mint)?;
     let token = state
@@ -340,12 +343,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .token("solana", mint)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
-    let spot = token
-        .data
-        .attributes
-        .price_usd
-        .as_deref()
-        .and_then(|value| value.parse::<f64>().ok())
+    let spot = parse_number(token.data.attributes.price_usd.as_deref())
         .filter(|value| *value > 0.0)
         .ok_or_else(|| {
             ApiError::bad_request(
@@ -358,67 +356,39 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .top_pools("solana", mint)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
-    let pool_summaries = pools
+    let pool_facts = pools
         .data
         .iter()
         .filter_map(|pool| {
-            let liquidity = pool
-                .attributes
-                .reserve_in_usd
-                .as_deref()?
-                .parse::<f64>()
-                .ok()?;
-            let volume = pool
-                .attributes
-                .volume_usd
-                .as_ref()
-                .and_then(|value| value.h24.as_deref())
-                .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(0.0);
-            Some((pool.attributes.name.clone(), liquidity, volume))
-        })
-        .collect::<Vec<_>>();
-    let total_liquidity = pool_summaries
-        .iter()
-        .map(|(_, liquidity, _)| *liquidity)
-        .sum::<f64>();
-    let summaries = pool_summaries
-        .iter()
-        .map(|(pair, liquidity, volume)| PoolSummaryResponse {
-            dex: pair.split('/').next().unwrap_or("Indexed pool").to_owned(),
-            pair: pair.clone(),
-            liquidity_usd: *liquidity,
-            volume_24h_usd: *volume,
-            depth_share_pct: if total_liquidity > 0.0 {
-                liquidity / total_liquidity * 100.0
-            } else {
-                0.0
-            },
-        })
-        .collect::<Vec<_>>();
-    let snapshots = pools
-        .data
-        .into_iter()
-        .filter_map(|pool| {
-            let reserve = pool
-                .attributes
-                .reserve_in_usd
-                .as_deref()?
-                .parse::<f64>()
-                .ok()?;
-            let volume = pool
-                .attributes
-                .volume_usd
-                .as_ref()
-                .and_then(|value| value.h24.as_deref())
-                .and_then(|value| value.parse::<f64>().ok())
-                .unwrap_or(0.0);
-            Some(PoolSnapshot {
-                reserve_usd: reserve,
-                fee_bps: 30.0,
-                effective_depth_factor: 1.0,
-                volume_24h_usd: volume,
+            let liquidity = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
+            Some(market::PoolFacts {
+                address: pool.attributes.address.clone(),
+                dex: pool
+                    .relationships
+                    .as_ref()
+                    .and_then(|relationships| relationships.dex_id())
+                    .unwrap_or("unknown")
+                    .to_owned(),
+                pair: pool.attributes.name.clone(),
+                liquidity_usd: liquidity,
+                volume_24h_usd: parse_number(
+                    pool.attributes
+                        .volume_usd
+                        .as_ref()
+                        .and_then(|value| value.h24.as_deref()),
+                )
+                .unwrap_or(0.0),
+                created_at: pool.attributes.pool_created_at.clone(),
             })
+        })
+        .collect::<Vec<_>>();
+    let snapshots = pool_facts
+        .iter()
+        .map(|pool| PoolSnapshot {
+            reserve_usd: pool.liquidity_usd,
+            fee_bps: 30.0,
+            effective_depth_factor: 1.0,
+            volume_24h_usd: pool.volume_24h_usd,
         })
         .collect::<Vec<_>>();
     if snapshots.is_empty() {
@@ -427,23 +397,23 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             "CoinGecko returned no usable pool depth",
         ));
     }
-    let result = estimate(&ExitInput {
-        spot_price_usd: spot,
-        position_usd: size,
-        pools: snapshots,
-        flags: RiskFlags::default(),
-    });
     let token_info = state.coingecko.token_info("solana", mint).await.ok();
-    let top_10_holder_share = token_info
+    let holders = token_info
         .as_ref()
-        .and_then(|value| value.data.attributes.holders.as_ref())
-        .and_then(|holders| holders.distribution_percentage.as_ref())
-        .and_then(|distribution| distribution.top_10.as_deref())
-        .and_then(|value| value.parse::<f64>().ok());
-    let holder_count = token_info
+        .and_then(|value| value.data.attributes.holders.as_ref());
+    let distribution = holders.and_then(|holders| holders.distribution_percentage.as_ref());
+    let holder_distribution = distribution.map(|value| HolderDistributionResponse {
+        top_10: parse_number(value.top_10.as_deref()),
+        rank_11_20: parse_number(value.rank_11_20.as_deref()),
+        rank_21_40: parse_number(value.rank_21_40.as_deref()),
+        rest: parse_number(value.rest.as_deref()),
+    });
+    let top_10_holder_share = holder_distribution.as_ref().and_then(|value| value.top_10);
+    let holder_count = holders.and_then(|holders| holders.count);
+    let categories = token_info
         .as_ref()
-        .and_then(|value| value.data.attributes.holders.as_ref())
-        .and_then(|holders| holders.count);
+        .and_then(|value| value.data.attributes.categories.clone())
+        .unwrap_or_default();
     let coingecko_mint_authority = token_info
         .as_ref()
         .and_then(|value| value.data.attributes.mint_authority.as_ref())
@@ -461,9 +431,43 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             )
         })
         .unwrap_or((coingecko_mint_authority, coingecko_freeze_authority));
-    let mut flags = risk_flags();
-    flags.mint_authority_active = mint_authority_active;
-    flags.freeze_authority_active = freeze_authority_active;
+    let flags = market::compute_flags(&market::FlagInputs {
+        pools: &pool_facts,
+        now: chrono::Utc::now(),
+        top_10_holder_share,
+        categories: &categories,
+        mint_authority_active,
+        freeze_authority_active,
+    });
+    let engine_flags = RiskFlags {
+        lp_removed_24h_pct: flags.lp_removed_24h_pct.unwrap_or(0.0),
+        thin_pool: flags.thin_pool,
+        single_pool_dependence: flags.single_pool_dependence,
+        churn: flags.churn,
+        pool_age_under_3_days: flags.pool_age_under_3_days,
+        holder_concentration: flags.holder_concentration.unwrap_or(false),
+        mint_authority_active: flags.mint_authority_active,
+        freeze_authority_active: flags.freeze_authority_active,
+        tokenized_stock: flags.tokenized_stock,
+    };
+    let result = estimate(&ExitInput {
+        spot_price_usd: spot,
+        position_usd: size,
+        pools: snapshots.clone(),
+        flags: engine_flags,
+    });
+    let curve_max_usd = simulator_max_usd(&snapshots).max(size);
+    let curve = detailed_curve(&snapshots, spot, CURVE_MIN_USD, curve_max_usd, CURVE_POINTS)
+        .into_iter()
+        .map(|point| CurvePointResponse {
+            size_usd: point.size_usd,
+            exit_usd: point.exit_usd,
+            haircut_pct: point.haircut_pct,
+            stuck_usd: point.deductions.stuck_usd,
+            fees_usd: point.deductions.fees_usd,
+            price_impact_usd: point.deductions.price_impact_usd,
+        })
+        .collect();
     Ok(ExitResponse {
         mint: mint.to_owned(),
         token_name: token.data.attributes.name,
@@ -478,22 +482,20 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             price_impact_usd: result.deductions.price_impact_usd,
         },
         max_clean_exit_usd: result.max_clean_exit_usd,
-        curve: result
-            .curve
-            .into_iter()
-            .map(|point| CurvePointResponse {
-                size_usd: point.size_usd,
-                exit_usd: point.exit_usd,
-                haircut_pct: point.haircut_pct,
-            })
-            .collect(),
+        largest_clean_exit_usd: largest_clean_exit_usd(&snapshots, spot),
+        total_liquidity_usd: market::total_liquidity(&pool_facts),
+        curve_min_usd: CURVE_MIN_USD,
+        curve_max_usd,
+        curve,
         time_to_exit_hours: result.time_to_exit.hours,
         slow_exit_take_home_usd: result.time_to_exit.take_home_usd,
+        hourly_slice_usd: result.time_to_exit.hourly_slice_usd,
         confidence: result.confidence,
         flags,
-        pools: summaries,
+        pools: market::summarize_pools(&pool_facts),
         holder_count,
         top_10_holder_share,
+        holder_distribution,
     })
 }
 
@@ -850,6 +852,122 @@ async fn wallet(
     ))
 }
 
+const TRADES_LIMIT: usize = 20;
+
+/// Latest trades from the token's deepest pool.
+async fn latest_trades(
+    coingecko: &CoinGeckoClient,
+    mint: &str,
+) -> Result<(String, Vec<market::TradeSummary>), ApiError> {
+    let pools = coingecko
+        .top_pools("solana", mint)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let deepest = pools
+        .data
+        .iter()
+        .filter_map(|pool| {
+            parse_number(pool.attributes.reserve_in_usd.as_deref())
+                .map(|liquidity| (pool.attributes.address.clone(), liquidity))
+        })
+        .max_by(|left, right| left.1.total_cmp(&right.1))
+        .map(|(address, _)| address)
+        .ok_or_else(|| ApiError::bad_request("no_pool_depth", "CoinGecko returned no pools"))?;
+    let response = coingecko
+        .pool_trades("solana", &deepest)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let raw = response
+        .data
+        .iter()
+        .map(|trade| {
+            let attributes = &trade.attributes;
+            market::RawTrade {
+                tx_hash: &attributes.tx_hash,
+                kind: &attributes.kind,
+                block_timestamp: &attributes.block_timestamp,
+                volume_in_usd: attributes.volume_in_usd.as_deref(),
+                from_token_address: attributes.from_token_address.as_deref(),
+                price_from_in_usd: attributes.price_from_in_usd.as_deref(),
+                price_to_in_usd: attributes.price_to_in_usd.as_deref(),
+                is_anomalous: attributes.is_anomalous.unwrap_or(false),
+            }
+        })
+        .collect::<Vec<_>>();
+    Ok((deepest, market::summarize_trades(mint, &raw, TRADES_LIMIT)))
+}
+
+async fn token_trades(
+    Path(mint): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_mint(&mint)?;
+    let (pool, trades) = latest_trades(&state.coingecko, &mint).await?;
+    Ok(Json(serde_json::json!({
+        "mint": mint,
+        "pool_address": pool,
+        "trades": trades,
+        "source": "CoinGecko API",
+    })))
+}
+
+#[derive(Deserialize)]
+struct RpcOwnedAccountResponse {
+    result: Option<RpcOwnedAccountResult>,
+}
+#[derive(Deserialize)]
+struct RpcOwnedAccountResult {
+    value: Option<RpcOwnedAccountValue>,
+}
+#[derive(Deserialize)]
+struct RpcOwnedAccountValue {
+    owner: String,
+    data: (String, String),
+}
+
+/// Tells a token mint from a wallet so one search box can route either.
+async fn resolve(
+    Path(address): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    validate_wallet(&address).map_err(|_| {
+        ApiError::bad_request(
+            "invalid_address",
+            "address must be a 32 byte Solana public key",
+        )
+    })?;
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "cashout-resolve",
+        "method": "getAccountInfo",
+        "params": [address, {"encoding": "base64"}]
+    });
+    let response = state
+        .http
+        .post(&state.solana_rpc_url)
+        .json(&body)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| ApiError::internal("Solana RPC is unavailable".to_owned()))?
+        .json::<RpcOwnedAccountResponse>()
+        .await
+        .map_err(|_| ApiError::internal("Solana RPC returned an unexpected body".to_owned()))?;
+    let account = response.result.and_then(|result| result.value);
+    let kind = match &account {
+        Some(value) => {
+            let data = base64::engine::general_purpose::STANDARD
+                .decode(&value.data.0)
+                .unwrap_or_default();
+            market::classify(Some(value.owner.as_str()), &data)
+        }
+        None => market::classify(None, &[]),
+    };
+    Ok(Json(
+        serde_json::json!({ "address": address, "kind": kind }),
+    ))
+}
+
 async fn token_stream(
     ws: WebSocketUpgrade,
     Path(mint): Path<String>,
@@ -904,6 +1022,18 @@ async fn stream_token(mut socket: WebSocket, coingecko: CoinGeckoClient, mint: S
                 if socket.send(Message::Text(event.to_string().into())).await.is_err() {
                     break;
                 }
+                if let Ok((pool, trades)) = latest_trades(&coingecko, &mint).await {
+                    let trades_event = serde_json::json!({
+                        "type": "trades",
+                        "mint": mint,
+                        "pool_address": pool,
+                        "trades": trades,
+                        "source": "CoinGecko API",
+                    });
+                    if socket.send(Message::Text(trades_event.to_string().into())).await.is_err() {
+                        break;
+                    }
+                }
             }
         }
     }
@@ -925,11 +1055,21 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
             .push(row.error_bps as f64);
     }
     let summary = metric(&all);
-    let period_start = detail.iter().map(|sample| sample.quote_at.clone()).min();
-    let period_end = detail.iter().map(|sample| sample.quote_at.clone()).max();
+    let rejected_samples = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM accuracy_samples WHERE accepted = FALSE",
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    // detail arrives newest first.
+    let period_start = detail.last().map(|sample| sample.quote_at.clone());
+    let period_end = detail.first().map(|sample| sample.quote_at.clone());
+    let latest_samples = detail.iter().take(20).cloned().collect::<Vec<_>>();
+    let mut worst_samples = detail.clone();
+    worst_samples.sort_by_key(|sample| std::cmp::Reverse(sample.error_bps));
+    worst_samples.truncate(10);
     let mut samples_detail = detail;
-    samples_detail.sort_by_key(|sample| std::cmp::Reverse(sample.error_bps));
-    samples_detail.truncate(10);
+    samples_detail.reverse();
     Ok(Json(AccuracyResponse {
         samples: all.len(),
         median_abs_error_bps: summary.median_abs_error_bps,
@@ -942,10 +1082,13 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
             .into_iter()
             .map(|(key, values)| (key, metric(&values)))
             .collect(),
-        last_run_at: samples_detail.first().map(|sample| sample.quote_at.clone()),
+        last_run_at: period_end.clone(),
         period_start,
         period_end,
         samples_detail,
+        worst_samples,
+        latest_samples,
+        rejected_samples,
     }))
 }
 async fn discovery(
@@ -965,7 +1108,7 @@ async fn registry(State(state): State<AppState>) -> Result<Json<Vec<serde_json::
 }
 async fn docs() -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/discovery": {}, "/v1/registry": {} } }),
+        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/discovery": {}, "/v1/registry": {}, "/v1/token/{mint}/trades": {}, "/v1/resolve/{address}": {} } }),
     )
 }
 
@@ -1056,6 +1199,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/token/{mint}/exit", get(token_exit))
         .route("/v1/token/{mint}/curve", get(token_curve))
         .route("/v1/token/{mint}/stream", get(token_stream))
+        .route("/v1/token/{mint}/trades", get(token_trades))
+        .route("/v1/resolve/{address}", get(resolve))
         .route("/v1/wallet/{address}", get(wallet))
         .route("/v1/accuracy", get(accuracy))
         .route("/v1/discovery", get(discovery))

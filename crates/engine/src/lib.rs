@@ -214,6 +214,72 @@ fn confidence(input: &ExitInput) -> u8 {
     score.clamp(0.0, 100.0).round() as u8
 }
 
+/// One point of the simulator curve with the full deduction breakdown at that size.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DetailedCurvePoint {
+    pub size_usd: f64,
+    pub exit_usd: f64,
+    pub haircut_pct: f64,
+    pub deductions: Deductions,
+}
+
+/// Total indexed depth, the sum of pool reserves in USD.
+pub fn total_depth_usd(pools: &[PoolSnapshot]) -> f64 {
+    pools.iter().map(|pool| pool.reserve_usd.max(0.0)).sum()
+}
+
+/// Sale sizes the simulator should cover: ten dollars up to about three times total depth.
+pub fn simulator_max_usd(pools: &[PoolSnapshot]) -> f64 {
+    (total_depth_usd(pools) * 3.0).max(100.0)
+}
+
+/// Deductions for selling `size` with the same rules as `estimate`.
+fn breakdown(pools: &[PoolSnapshot], size: f64, spot: f64) -> (f64, Deductions) {
+    let sellable = sellable_limit(pools, size, spot);
+    let output = route(pools, sellable, spot);
+    (
+        output.net,
+        Deductions {
+            stuck_usd: (size - sellable).max(0.0),
+            fees_usd: (output.gross - output.net).max(0.0),
+            price_impact_usd: (sellable - output.gross).max(0.0),
+        },
+    )
+}
+
+/// `points` log spaced sizes from `min_size` to `max_size`, each with its own deductions,
+/// so a client can interpolate any slider position without another request.
+pub fn detailed_curve(
+    pools: &[PoolSnapshot],
+    spot: f64,
+    min_size: f64,
+    max_size: f64,
+    points: usize,
+) -> Vec<DetailedCurvePoint> {
+    let low = min_size.max(0.01);
+    let high = max_size.max(low * 1.01);
+    let steps = points.max(2);
+    (0..steps)
+        .map(|index| {
+            let ratio = index as f64 / (steps - 1) as f64;
+            let size = 10_f64.powf(low.log10() + ratio * (high.log10() - low.log10()));
+            let (exit, deductions) = breakdown(pools, size, spot);
+            DetailedCurvePoint {
+                size_usd: size,
+                exit_usd: exit,
+                haircut_pct: deductions.total() / size * 100.0,
+                deductions,
+            }
+        })
+        .collect()
+}
+
+/// The largest sale that keeps at least 98 percent of spot, independent of any position size.
+pub fn largest_clean_exit_usd(pools: &[PoolSnapshot], spot: f64) -> f64 {
+    let sellable = sellable_limit(pools, simulator_max_usd(pools), spot);
+    clean_limit(pools, sellable, spot)
+}
+
 pub fn estimate(input: &ExitInput) -> ExitResult {
     let paper = input.position_usd.max(0.0);
     let spot = input.spot_price_usd.max(0.0);
@@ -282,6 +348,50 @@ mod tests {
             assert!(second_rate <= first_rate + 0.0001);
         }
     }
+    #[test]
+    fn detailed_curve_reconciles_and_spans_the_range() {
+        let pools = input(1.0).pools;
+        let max = simulator_max_usd(&pools);
+        assert_eq!(max, 300_000.0);
+        let curve = detailed_curve(&pools, 1.0, 10.0, max, 60);
+        assert_eq!(curve.len(), 60);
+        assert!((curve[0].size_usd - 10.0).abs() < 1e-9);
+        assert!((curve[59].size_usd - max).abs() < 1e-6);
+        for point in &curve {
+            let gap = point.size_usd - point.exit_usd - point.deductions.total();
+            assert!(
+                gap.abs() < 0.001,
+                "deductions must reconcile at {}",
+                point.size_usd
+            );
+        }
+        for pair in curve.windows(2) {
+            assert!(pair[1].haircut_pct + 1e-9 >= pair[0].haircut_pct);
+        }
+    }
+
+    #[test]
+    fn detailed_curve_matches_estimate_at_the_same_size() {
+        let pools = input(1.0).pools;
+        let curve = detailed_curve(&pools, 1.0, 5_000.0, 50_000.0, 2);
+        let direct = estimate(&input(50_000.0));
+        assert!((curve[1].exit_usd - direct.exit_usd).abs() < 0.01);
+    }
+
+    #[test]
+    fn largest_clean_exit_is_not_capped_by_position() {
+        let pools = input(1.0).pools;
+        let clean = largest_clean_exit_usd(&pools, 1.0);
+        // A $500 position caps the per position clean limit at $500; the true limit is about $870.
+        let small = estimate(&input(500.0));
+        assert!(small.max_clean_exit_usd <= 500.0 + 1e-6);
+        assert!(clean > 860.0 && clean < 880.0);
+        let at_clean = estimate(&input(clean));
+        assert!(at_clean.haircut_pct <= 2.0 + 0.01);
+        let beyond = estimate(&input(clean * 1.2));
+        assert!(beyond.haircut_pct > 2.0);
+    }
+
     #[test]
     fn empty_pools_produce_all_stuck_value() {
         let mut value = input(100.0);
