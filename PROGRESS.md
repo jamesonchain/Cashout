@@ -155,6 +155,10 @@ Secret and bundle verification: the `gitleaks` binary is not installed in this e
 
 ## Devnet finish pass
 
-Step 2 done: the program build is pinned in `scripts/build-program.sh`, used by `pnpm anchor:build` and `pnpm anchor:test`. It requires anchor-cli 1.2.2, builds with platform tools v1.57 and SBPF v3, checks that `target/deploy/depth_registry-keypair.json` still resolves to `4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ`, and checks the ELF e_flags of the artifact equal 3. Removed the `pnpm` field from `package.json` because pnpm 11 ignores it; `allowBuilds` in `pnpm-workspace.yaml` is the active setting.
+Step 2 done: the program build is pinned in `scripts/build-program.sh`, used by `pnpm anchor:build` and `pnpm anchor:test`. It requires anchor-cli 1.2.2, builds with platform tools v1.57 and SBPF v0, checks that `target/deploy/depth_registry-keypair.json` still resolves to `4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ`, and checks the ELF e_flags of the artifact equal 0. Removed the `pnpm` field from `package.json` because pnpm 11 ignores it; `allowBuilds` in `pnpm-workspace.yaml` is the active setting.
 
-Verification: `pnpm anchor:test` built the SBPF v3 artifact and passed 4 Anchor tests. Anchor still warns that the program crate uses anchor-lang 0.32.1 while the CLI is 1.2.2; the build and tests pass.
+Root cause of the earlier devnet rejection: the SBPF v3 deployment feature gate `BUwGLeF3Lxyfv1J1wY8biFHBB2hrk2QhbNftQf3VV3cC` (SIMD-0178, SIMD-0179, SIMD-0189) is inactive on devnet as of 2026-12-08, so devnet refuses any SBPF v3 executable regardless of platform tools. The build therefore targets SBPF v0 with platform tools v1.57.
+
+Verification: `pnpm anchor:test` built the SBPF v0 artifact and passed 4 Anchor tests. An SBPF v3 build with the same tools also passed the same 4 tests locally. Anchor still warns that the program crate uses anchor-lang 0.32.1 while the CLI is 1.2.2; the build and tests pass.
+
+Step 3 done: `solana program show --buffers` on devnet listed two buffers owned by the deploy wallet, 0.519606675 SOL and 0.556954475 SOL. Both were closed with `solana program close --buffers`. Wallet balance moved from 3.921993623 to 4.998544773 SOL, so 1.07655115 SOL was recovered. The older buffer created by a different default wallet is not owned by this wallet and was not closed.
