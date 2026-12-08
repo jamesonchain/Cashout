@@ -52,6 +52,7 @@
 .digit-strip{display:flex;flex-direction:column}
 .digit-strip span,.digit-static{display:block;height:1.08em;line-height:1.08em}
 .digit-static{display:inline-block}
+.digit-static.punct{margin:0 -.16em}
 .animated-number.flash-up{color:var(--gain)}
 .animated-number.flash-down{color:var(--red)}
 

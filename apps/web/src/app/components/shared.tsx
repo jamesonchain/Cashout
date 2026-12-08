@@ -46,7 +46,7 @@ export function AnimatedNumber({ value, format, className = "", flash = true }: 
       <span aria-hidden="true" className="digits">
         {chars.map((char, index) => {
           const key = chars.length - index;
-          return /\d/.test(char) ? <Digit key={key} digit={Number(char)} instant={reduce} /> : <span key={`s${key}`} className="digit-static">{char}</span>;
+          return /\d/.test(char) ? <Digit key={key} digit={Number(char)} instant={reduce} /> : <span key={`s${key}`} className={`digit-static${char === "," || char === "." ? " punct" : ""}`}>{char}</span>;
         })}
       </span>
     </span>
@@ -137,7 +137,7 @@ export function Tooltip({ label, children }: { label: string; children: React.Re
   }, [open]);
   return (
     <span ref={root} className={`tooltip ${open ? "open" : ""}`} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-      <button className="tooltip-trigger" type="button" aria-label={`Explain ${label}`} aria-describedby={open ? id : undefined} aria-expanded={open} onClick={() => setOpen((value) => !value)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>
+      <button className="tooltip-trigger" type="button" aria-label={`Explain ${label}`} aria-describedby={open ? id : undefined} aria-expanded={open} onClick={() => setOpen(true)} onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) setOpen(true); }} onBlur={() => setOpen(false)}>
         ?
       </button>
       <span className="tooltip-content" role="tooltip" id={id}>{children}</span>
