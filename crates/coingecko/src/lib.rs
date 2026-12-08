@@ -169,7 +169,7 @@ struct MemoryEntry {
     expires_at: Instant,
 }
 struct Flight {
-    result: Mutex<Option<Result<Vec<u8>, String>>>,
+    result: Mutex<Option<Result<Vec<u8>, ClientError>>>,
     notify: Notify,
 }
 
@@ -284,10 +284,8 @@ impl CoinGeckoClient {
                 });
                 flights.insert(path.to_owned(), created.clone());
                 drop(flights);
-                let bytes = self
-                    .fetch_raw(path)
-                    .await
-                    .map_err(|error| error.to_string());
+                // Keep the typed error so callers can tell a 404 from an outage.
+                let bytes = self.fetch_raw(path).await;
                 if let Ok(value) = &bytes {
                     self.cache_set(path, value, ttl).await;
                 }
@@ -306,7 +304,7 @@ impl CoinGeckoClient {
             .await
             .clone()
             .ok_or(ClientError::RetriesExhausted)?;
-        let bytes = result.map_err(ClientError::message)?;
+        let bytes = result?;
         serde_json::from_slice(&bytes).map_err(|error| ClientError::message(error.to_string()))
     }
 

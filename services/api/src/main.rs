@@ -59,6 +59,13 @@ impl ApiError {
             message: message.into(),
         }
     }
+    fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code,
+            message: message.into(),
+        }
+    }
     fn internal(message: impl Into<String>) -> Self {
         Self {
             status: StatusCode::INTERNAL_SERVER_ERROR,
@@ -359,7 +366,13 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .coingecko
         .token("solana", mint)
         .await
-        .map_err(|error| ApiError::internal(error.to_string()))?;
+        .map_err(|error| match error {
+            cashout_coingecko::ClientError::Http(404) => ApiError::not_found(
+                "unknown_token",
+                "CoinGecko does not list this token on Solana",
+            ),
+            other => ApiError::internal(other.to_string()),
+        })?;
     let spot = parse_number(token.data.attributes.price_usd.as_deref())
         .filter(|value| *value > 0.0)
         .ok_or_else(|| {
