@@ -167,3 +167,5 @@ Step 4 done: `depth_registry` is deployed on devnet at `4ySwidNifs2gXY8aCj3K4Qn2
 
 Program: https://solscan.io/account/4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ?cluster=devnet
 Config: https://solscan.io/account/2sggZaYiehHnCE4tmvQiF258ULWaV4tiVTqq1JEEz7xg?cluster=devnet
+
+Step 5 partial: the keeper now sends registry writes only through `REGISTRY_RPC_URL` and refuses to start without it. Before this change it signed writes through `SOLANA_RPC_URL`, the mainnet read endpoint. `.env.example`, Compose and the README now separate the two. Step 5 is blocked: no code writes `pool_snapshots`, which the keeper reads, and the program's mint owner check rejects mainnet mints because they do not exist on devnet. No registry accounts have been created yet.

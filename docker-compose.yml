@@ -36,6 +36,7 @@ services:
       APP_NAME: ${APP_NAME:-Cashout}
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/cashout
       SOLANA_RPC_URL: ${SOLANA_RPC_URL:-https://api.mainnet-beta.solana.com}
+      REGISTRY_RPC_URL: ${REGISTRY_RPC_URL:-https://api.devnet.solana.com}
       KEEPER_ENABLED: ${KEEPER_ENABLED:-false}
       KEEPER_INTERVAL_SECONDS: ${KEEPER_INTERVAL_SECONDS:-300}
       KEEPER_KEYPAIR_PATH: ${KEEPER_KEYPAIR_PATH:-}
