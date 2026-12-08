@@ -1,8 +1,32 @@
 import type { Metadata } from "next";
 import { APP_NAME } from "@/brand";
-import { TokenView } from "@/app/components/product";
 import { API_URL, ExitData } from "@/app/components/api";
+import { isSolanaAddress } from "@/lib/address";
+import { TokenProblem, TokenView } from "./token-view";
 
-export function generateMetadata(): Metadata { return { title: `${APP_NAME} token exit`, description: "Simulate a Solana token exit against indexed liquidity." }; }
-async function readExit(mint: string): Promise<ExitData | null> { try { const response = await fetch(`${API_URL}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store" }); return response.ok ? await response.json() as Promise<ExitData> : null; } catch { return null; } }
-export default async function TokenPage({ params }: { params: Promise<{ mint: string }> }) { const { mint } = await params; return <TokenView mint={mint} initialData={await readExit(mint)} />; }
+export function generateMetadata(): Metadata {
+  return { title: `${APP_NAME} token exit`, description: "Drag a sale size and see what the market may pay for a Solana token." };
+}
+
+type Result = { data: ExitData } | { code: string };
+
+/** Reads the exit once. Keeps the API's error code so the page can say what went wrong. */
+async function readExit(mint: string): Promise<Result> {
+  try {
+    const response = await fetch(`${API_URL}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store" });
+    if (response.ok) return { data: (await response.json()) as ExitData };
+    const body = (await response.json().catch(() => ({}))) as { code?: string };
+    return { code: body.code ?? "unavailable" };
+  } catch {
+    return { code: "unavailable" };
+  }
+}
+
+export default async function TokenPage({ params }: { params: Promise<{ mint: string }> }) {
+  const { mint } = await params;
+  const decoded = decodeURIComponent(mint);
+  if (!isSolanaAddress(decoded)) return <TokenProblem mint={decoded} code="invalid_mint" />;
+  const result = await readExit(decoded);
+  if ("code" in result) return <TokenProblem mint={decoded} code={result.code} />;
+  return <TokenView data={result.data} />;
+}

@@ -41,3 +41,28 @@ export function bpsInWords(value: number): string {
   const pct = finite(value) / 100;
   return pct < 1 ? `${pct.toFixed(2)} percent` : `${pct.toFixed(1)} percent`;
 }
+
+const DEX_NAMES: Record<string, string> = {
+  raydium: "Raydium",
+  "raydium-clmm": "Raydium CLMM",
+  "raydium-cp": "Raydium CP",
+  "raydium-launchlab": "Raydium LaunchLab",
+  "pump-fun": "Pump.fun",
+  pumpswap: "PumpSwap",
+  meteora: "Meteora",
+  "meteora-dlmm": "Meteora DLMM",
+  "meteora-damm-v2": "Meteora DAMM v2",
+  orca: "Orca",
+  fluxbeam: "FluxBeam",
+  lifinity: "Lifinity",
+};
+
+/** Readable dex name from a CoinGecko dex id, without dashes. */
+export function dexName(id: string): string {
+  return DEX_NAMES[id] ?? id.split(/[-_]/).filter(Boolean).map((part) => part[0].toUpperCase() + part.slice(1)).join(" ");
+}
+
+/** Percent that never claims an exact zero for a positive share. */
+export function sharePercent(value: number): string {
+  return value > 0 && value < 0.05 ? "under 0.1%" : percent(value);
+}
