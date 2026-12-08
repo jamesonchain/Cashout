@@ -14,7 +14,12 @@ no-entrypoint = []
 no-idl = []
 no-log-ix-name = []
 cpi = ["no-entrypoint"]
-default = []
+# strict-mint requires the mint account to be owned by SPL Token or Token 2022.
+# Devnet builds turn it off so the registry can mirror mainnet mint addresses.
+strict-mint = []
+# mainnet marks a mainnet build. It refuses to compile without strict-mint.
+mainnet = []
+default = ["strict-mint"]
 idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
 
 [dependencies]
