@@ -4,8 +4,13 @@ import { ExitData, serverApiUrl } from "@/app/components/api";
 import { isSolanaAddress } from "@/lib/address";
 import { TokenProblem, TokenView } from "./token-view";
 
-export function generateMetadata(): Metadata {
-  return { title: `${APP_NAME} token exit`, description: "Drag a sale size and see what the market may pay for a Solana token." };
+export function generateMetadata({ params }: { params: Promise<{ mint: string }> }): Promise<Metadata> {
+  return params.then(({ mint }) => ({
+    title: `${APP_NAME} token exit`,
+    description: "Drag a sale size and see what the market may pay for a Solana token.",
+    openGraph: { title: `${APP_NAME} token exit`, description: "Drag a sale size and see what the market may pay for a Solana token.", images: [`/token/${encodeURIComponent(mint)}/opengraph-image`] },
+    twitter: { card: "summary_large_image", title: `${APP_NAME} token exit`, description: "Drag a sale size and see what the market may pay for a Solana token.", images: [`/token/${encodeURIComponent(mint)}/opengraph-image`] },
+  }));
 }
 
 type Result = { data: ExitData } | { code: string };

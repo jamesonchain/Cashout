@@ -4,8 +4,13 @@ import { getApiOrNull, WalletData } from "@/app/components/api";
 import { isSolanaAddress } from "@/lib/address";
 import { WalletInvalid, WalletUnavailable, WalletView } from "./wallet-view";
 
-export function generateMetadata(): Metadata {
-  return { title: `${APP_NAME} wallet payslip`, description: "Paper value, deductions and estimated take home value for a Solana wallet." };
+export function generateMetadata({ params }: { params: Promise<{ address: string }> }): Promise<Metadata> {
+  return params.then(({ address }) => ({
+    title: `${APP_NAME} wallet payslip`,
+    description: "Paper value, deductions and estimated take home value for a Solana wallet.",
+    openGraph: { title: `${APP_NAME} wallet payslip`, description: "Paper value, deductions and estimated take home value for a Solana wallet.", images: [`/wallet/${encodeURIComponent(address)}/opengraph-image`] },
+    twitter: { card: "summary_large_image", title: `${APP_NAME} wallet payslip`, description: "Paper value, deductions and estimated take home value for a Solana wallet.", images: [`/wallet/${encodeURIComponent(address)}/opengraph-image`] },
+  }));
 }
 
 export default async function WalletPage({ params }: { params: Promise<{ address: string }> }) {
