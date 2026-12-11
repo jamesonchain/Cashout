@@ -5,6 +5,7 @@ members = [
     "services/api",
     "services/worker",
     "programs/depth_registry",
+    "programs/guarded_vault",
 ]
 resolver = "2"
 [workspace.package]

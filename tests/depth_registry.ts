@@ -83,5 +83,7 @@ describe("depth_registry", () => {
     await expectRejected(() => program.methods.upsertDepth(args(20)).accounts({ config, authority, tokenDepth: wrongDepth, mint: mint.publicKey, systemProgram: anchor.web3.SystemProgram.programId }).rpc(), "ConstraintSeeds");
     await program.methods.setAuthority(nextAuthority.publicKey).accounts({ config, authority }).rpc();
     await expectRejected(() => program.methods.upsertDepth(args(21)).accounts({ config, authority, tokenDepth: depthFor(mint.publicKey), mint: mint.publicKey, systemProgram: anchor.web3.SystemProgram.programId }).rpc(), "Unauthorized");
+    // Hand authority back so later suites on the same validator can write depth.
+    await program.methods.setAuthority(authority).accounts({ config, authority: nextAuthority.publicKey }).signers([nextAuthority]).rpc();
   });
 });

@@ -31,3 +31,9 @@ Account sizes use Anchor `InitSpace`, include the discriminator space, and inclu
 The program records keeper supplied observations. It does not independently verify CoinGecko or Jupiter data. The authority key remains the trust boundary and must be held outside the repository. Deployment and upgrade authority handling are intentionally operational tasks, not program logic.
 
 Runtime tests must run through the current Anchor test runner before deployment. Devnet deployment must use a funded devnet wallet and must never reuse a production keypair.
+
+# guarded_vault security notes
+
+Program `8fsdWKy1xWfNoyhQdTeqevhWPiHM4dHq9BrF1JZXpdo7` on devnet. `deposit` reads the depth account through constraints, not trust: the account must be the depth_registry PDA for the vault's mint (`seeds::program = depth_registry::ID`) and owned by depth_registry, and it is decoded with the registry's own `TokenDepth` type, which checks the discriminator. It rejects depth older than the vault's `max_depth_age_secs`, a depth account for another mint, and decimals that differ from the mint account when the mint exists on the cluster. Paper value is `amount * spot_price_micro_usd / 10^decimals` in u128 with checked arithmetic; a deposit whose paper value exceeds `max_clean_exit_usd` fails with `DepositTooLarge`.
+
+Limits, stated plainly: the vault keeps a ledger of positions and does not take custody of tokens, because the devnet registry mirrors mainnet mints that do not exist on devnet. When the mint is absent the caller supplies decimals, so on devnet the paper value trusts that input; where the mint exists, decimals are checked against it. The guard is per deposit, not per position, so several deposits can together exceed the clean exit. A mainnet version should transfer tokens in the same instruction and cap the position total.
