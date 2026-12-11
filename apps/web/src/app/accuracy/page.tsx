@@ -3,6 +3,10 @@ import { AccuracyData, getApiOrNull } from "@/app/components/api";
 import { ErrorState } from "@/app/components/shared";
 import { AccuracyView } from "./accuracy-view";
 
+// Rendered per request (the API fetch itself is cached for 60 seconds) so a build without the
+// API never bakes in an error page.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." };
 
 export default async function AccuracyPage() {

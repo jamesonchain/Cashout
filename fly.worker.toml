@@ -1,0 +1,35 @@
+# Cashout worker (pool ingest and devnet registry keeper) on Fly.io. Deploy from the root:
+#   fly deploy --config fly.worker.toml
+# Secrets are set separately with `fly secrets set`; see docs/DEPLOY.md.
+app = "cashout-worker"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile.worker"
+
+[env]
+  APP_NAME = "Cashout"
+  KEEPER_ENABLED = "true"
+  KEEPER_INTERVAL_SECONDS = "300"
+  KEEPER_MIN_BALANCE_LAMPORTS = "50000000"
+  INGEST_MAX_TOKENS = "100"
+  WORKER_HEALTH_PORT = "8081"
+
+# No public service. Fly restarts the machine when the health check fails, which happens
+# when three keeper cycles in a row have not finished.
+[checks]
+  [checks.keeper]
+    type = "http"
+    port = 8081
+    path = "/healthz"
+    method = "get"
+    interval = "60s"
+    timeout = "5s"
+    grace_period = "120s"
+
+[[restart]]
+  policy = "always"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
