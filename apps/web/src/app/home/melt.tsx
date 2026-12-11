@@ -1,16 +1,15 @@
 "use client";
 
-import gsap from "gsap";
-import { ScrollTrigger } from "gsap/ScrollTrigger";
+import type { gsap } from "gsap";
 import { FormEvent, MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getApi, WalletData } from "@/app/components/api";
 import { isSolanaAddress, shortAddress } from "@/lib/address";
 import { money } from "@/lib/format";
-import { meltSteps, WalletSummary } from "@/lib/melt";
+import { meltSteps, odometer, WalletSummary } from "@/lib/melt";
 import type { DemoData } from "./data";
+import { useGsap } from "./gsap-loader";
 import { Ribbon } from "./ribbon";
 
-gsap.registerPlugin(ScrollTrigger);
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 const COUNT_UP_SECONDS = 1.2;
@@ -29,6 +28,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
   const [formState, setFormState] = useState<"idle" | "invalid" | "loading" | "error" | "empty">("idle");
   const steps = useMemo(() => meltSteps(shown.wallet), [shown.wallet]);
   const scene = useRef<HTMLElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
   const counter = useRef<HTMLSpanElement>(null);
   const counterValue = useRef({ value: 0 });
   const stampAnchors = useRef<(HTMLDivElement | null)[]>([]);
@@ -39,16 +39,24 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
   const hint = useRef<HTMLParagraphElement>(null);
   const timeline = useRef<gsap.core.Timeline | null>(null);
   const replaying = useRef(false);
-  const [counterText, setCounterText] = useState(() => money(reduced ? demo.wallet.take_home_total_usd : 0));
+  const lib = useGsap(!reduced);
+  // The counter always shows the shape of the paper value, starting as zeros, so its width never
+  // changes while it counts. That keeps the largest paint stable for Largest Contentful Paint.
+  const template = useRef(money(demo.wallet.paper_total_usd));
+  const takeHome = useRef(demo.wallet.take_home_total_usd);
+  const [counterText, setCounterText] = useState(() => (reduced ? money(demo.wallet.take_home_total_usd) : odometer(template.current, 0)));
 
   const write = (value: number) => {
     counterValue.current.value = value;
-    if (counter.current) counter.current.textContent = money(value);
+    // On the final take home, show the exact figure without odometer padding.
+    const landed = Math.abs(value - takeHome.current) < 0.005;
+    if (counter.current) counter.current.textContent = landed ? money(value) : odometer(template.current, value);
   };
 
   // Build the melt timeline from the shown wallet. Scroll or a replay drives its progress.
   useIsoLayoutEffect(() => {
-    if (reduced || !scene.current) return;
+    if (reduced || !scene.current || !lib) return;
+    const { gsap, ScrollTrigger } = lib;
     const context = gsap.context(() => {
       const offset = (index: number) => {
         const from = stampAnchors.current[index]?.getBoundingClientRect();
@@ -88,21 +96,26 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
         },
       });
     }, scene);
+    // GSAP loads after first paint, so the story's triggers may exist already: re-sort and
+    // refresh so they account for this pin's spacing.
+    ScrollTrigger.sort();
+    ScrollTrigger.refresh();
     return () => {
       context.revert();
       timeline.current = null;
     };
-  }, [reduced, steps]);
+  }, [reduced, steps, lib]);
 
   // Count up from zero to the paper value on first view.
   useEffect(() => {
-    if (reduced) return;
+    if (reduced || !lib) return;
+    const { gsap } = lib;
     write(0);
     const tween = gsap.to(counterValue.current, { value: shown.wallet.paper_total_usd, duration: COUNT_UP_SECONDS, ease: "power2.out", onUpdate: () => write(counterValue.current.value) });
     return () => { tween.kill(); };
     // Only the first mount counts up; replays run their own sequence.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reduced]);
+  }, [reduced, lib]);
 
   useEffect(() => {
     if (reduced) setCounterText(money(shown.wallet.take_home_total_usd));
@@ -122,13 +135,16 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     }
     if (wallet.paper_total_usd <= 0) { setFormState("empty"); return; }
     setFormState("idle");
+    template.current = money(wallet.paper_total_usd);
+    takeHome.current = wallet.take_home_total_usd;
     replaying.current = true;
     setShown({ wallet, source: { kind: "live" } });
   }
 
   // After a new wallet renders, rebuild runs; then replay: count up, then melt over time.
   useEffect(() => {
-    if (!replaying.current || reduced) return;
+    if (!replaying.current || reduced || !lib) return;
+    const { gsap } = lib;
     const tl = timeline.current;
     if (!tl) return;
     if (counter.current) gsap.set(counter.current, { color: "", textShadow: "none" });
@@ -138,7 +154,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     sequence.to(counterValue.current, { value: shown.wallet.paper_total_usd, duration: COUNT_UP_SECONDS, ease: "power2.out", onUpdate: () => write(counterValue.current.value) })
       .to(tl, { progress: 1, duration: 3.6, ease: "none" }, "+=0.3");
     return () => { sequence.kill(); };
-  }, [shown, reduced]);
+  }, [shown, reduced, lib]);
 
   const ledger = [
     { label: "Paper value", value: money(shown.wallet.paper_total_usd), tone: "" },
@@ -147,7 +163,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
 
   return (
     // GSAP wraps a pinned element in a spacer; this wrapper keeps React's own DOM order intact.
-    <div className="pin-wrap">
+    <div className="pin-wrap" ref={wrap}>
     <section ref={scene} className={`melt ${reduced ? "melt-static" : ""}`} aria-labelledby="melt-title" data-source={shown.source.kind} data-address={shown.wallet.address} data-paper={shown.wallet.paper_total_usd.toFixed(2)} data-take-home={shown.wallet.take_home_total_usd.toFixed(2)}>
       {/* The ribbon is the demo wallet's biggest holding: its width follows that token's real exit rate. */}
       <Ribbon curve={demo.depth.curve} progressRef={progressRef} reduced={reduced} />

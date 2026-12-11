@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../fixtures/demo-wallet.json";
-import { meltSteps, priceVersusExit, ribbonRates, ribbonWidth } from "./melt";
+import { meltSteps, odometer, priceVersusExit, ribbonRates, ribbonWidth } from "./melt";
+import { money } from "./format";
 
 describe("melt", () => {
   it("peels deductions in order and lands exactly on take home", () => {
@@ -25,5 +26,18 @@ describe("melt", () => {
     const result = priceVersusExit(fixture.depth.curve, 25_000);
     expect(result.exit).toBeLessThan(25_000);
     expect(result.lost + result.exit).toBeCloseTo(25_000, 6);
+  });
+});
+
+describe("odometer", () => {
+  it("keeps the final shape from zero to the end", () => {
+    const template = money(144_788.4);
+    expect(template).toBe("$144,788");
+    expect(odometer(template, 0)).toBe("$000,000");
+    expect(odometer(template, 3_120.5)).toBe("$003,121");
+    expect(odometer(template, 144_788.4)).toBe("$144,788");
+    const cents = money(9_797.34);
+    expect(odometer(cents, 0)).toBe("$0,000.00");
+    expect(odometer(cents, 9_797.34)).toBe("$9,797.34");
   });
 });

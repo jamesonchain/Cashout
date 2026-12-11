@@ -1,16 +1,19 @@
 "use client";
 
-import { useReducedMotion } from "motion/react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { DiscoveryToken, getApi } from "./components/api";
 import { LiveStrip } from "./components/live-strip";
 import type { DemoData } from "./home/data";
 import { Melt } from "./home/melt";
-import { Story } from "./home/story";
+import { useReducedMotionPreference } from "./home/gsap-loader";
+
+// The scroll story sits below the fold; its code loads after first paint.
+const Story = dynamic(() => import("./home/story").then((module) => module.Story), { ssr: false, loading: () => <div className="story-placeholder" aria-hidden="true" /> });
 
 export default function HomeClient({ pitch, demo }: { pitch: string; demo: DemoData }) {
-  const reduced = useReducedMotion() ?? false;
+  const reduced = useReducedMotionPreference();
   const progress = useRef(0);
   const [discovery, setDiscovery] = useState<DiscoveryToken[]>([]);
   useEffect(() => {

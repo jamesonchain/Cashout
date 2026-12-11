@@ -5,13 +5,18 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { APP_NAME } from "@/brand";
 import { ApiStatus } from "./api-status";
-import { CommandPalette } from "./command-palette";
+import dynamic from "next/dynamic";
+
+// The palette and its motion code load on first use, not on every page view.
+const CommandPalette = dynamic(() => import("./command-palette").then((module) => module.CommandPalette), { ssr: false });
 import { GITHUB_URL, NAV_ITEMS } from "./nav-items";
 import { NavSearch } from "./nav-search";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteLoaded, setPaletteLoaded] = useState(false);
+  useEffect(() => { if (paletteOpen) setPaletteLoaded(true); }, [paletteOpen]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -42,7 +47,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <a href={GITHUB_URL} target="_blank" rel="noreferrer">GitHub</a>
         <ApiStatus />
       </footer>
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {paletteLoaded ? <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} /> : null}
     </div>
   );
 }
