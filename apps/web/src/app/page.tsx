@@ -1,6 +1,9 @@
-import { APP_NAME, APP_PITCH } from "@/brand";
+import { APP_PITCH } from "@/brand";
 import HomeClient from "./home-client";
+import { loadDemo } from "./home/data";
 
-export default function Home() {
-  return <HomeClient appName={APP_NAME} pitch={APP_PITCH} demoWallet={process.env.DEMO_WALLET ?? ""} />;
+export const revalidate = 300;
+
+export default async function Home() {
+  return <HomeClient pitch={APP_PITCH} demo={await loadDemo()} />;
 }

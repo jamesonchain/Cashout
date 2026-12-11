@@ -1,0 +1,46 @@
+/* Landing: the Melt and the scroll story */
+.home{padding-top:0}
+.melt{position:relative;min-height:100vh;display:flex;align-items:center;overflow:hidden;isolation:isolate}
+.melt-grid{position:relative;z-index:1;width:100%;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:56px;align-items:center;padding:40px 0}
+.melt-stage{position:relative;display:grid;gap:14px;align-content:center;min-height:60vh}
+.melt-stage .eyebrow{margin:0}
+.melt-caption{margin:0;color:var(--muted);font-size:15px}
+.melt-number{font:500 clamp(48px,9.5vw,148px)/0.95 var(--mono);letter-spacing:-.06em;color:var(--paper);font-variant-numeric:tabular-nums;white-space:nowrap}
+.melt-number.landed{color:var(--gain)}
+.melt-stamps{position:relative;height:0}
+.stamp-anchor{position:absolute;left:0;top:-2em}
+.stamp-anchor:nth-child(2){left:22%}
+.stamp-anchor:nth-child(3){left:44%}
+.stamp{display:inline-grid;gap:2px;padding:10px 14px;border:2px solid var(--red);border-radius:6px;color:var(--red);background:rgba(11,13,16,.85);transform:rotate(-3deg);visibility:hidden;opacity:0;white-space:nowrap}
+.stamp span{font:600 11px var(--sans);letter-spacing:.14em;text-transform:uppercase}
+.stamp b{font:600 22px var(--mono)}
+.melt-hint{position:absolute;bottom:-12vh;left:0;margin:0;color:var(--muted);font-size:12px;letter-spacing:.14em;text-transform:uppercase}
+.melt-ledger{border:1px solid var(--line);border-radius:14px;background:rgba(18,21,26,.82);backdrop-filter:blur(6px);padding:22px;display:grid;gap:0}
+.ledger-head{display:flex;justify-content:space-between;color:var(--muted);font-size:11px;letter-spacing:.14em;text-transform:uppercase;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.ledger-row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:13px 0;border-bottom:1px solid var(--line);font-size:14px}
+.ledger-row .num{font:500 16px var(--mono)}
+.ledger-row .deduction{color:var(--red)}
+.ledger-row .gain{color:var(--gain)}
+.ledger-row.total{border-bottom:0;font-weight:600}
+.ledger-row.total .num{font-size:20px}
+.melt:not(.melt-static) .ledger-slot .ledger-row,.melt:not(.melt-static) .ledger-row.total{visibility:hidden;opacity:0}
+.ledger-source{margin:10px 0 14px;color:var(--muted);font-size:12px;line-height:1.5}
+.melt-form label{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}
+.melt-input{display:flex;gap:8px}
+.melt-input input{flex:1;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--paper);padding:11px 12px;font:13px var(--mono)}
+.melt-input input::placeholder{font-family:var(--sans);color:var(--muted)}
+.melt-input input[aria-invalid=true]{border-color:var(--red)}
+.melt-input button{border:0;border-radius:8px;background:var(--paper);color:var(--ink);padding:0 16px;font-weight:600;cursor:pointer}
+.melt-input button:disabled{opacity:.6;cursor:wait}
+.melt-form-status{min-height:18px;margin:8px 0 0;color:var(--muted);font-size:12px}
+.melt-static .melt-number{color:var(--gain)}
+@media(max-width:860px){
+  .melt{min-height:100svh;align-items:flex-start}
+  .melt-grid{grid-template-columns:1fr;gap:28px;padding:24px 0}
+  .melt-stage{min-height:auto;padding-top:6vh}
+  .melt-number{font-size:clamp(40px,13vw,72px)}
+  .stamp b{font-size:16px}
+  .stamp-anchor:nth-child(2){left:30%}
+  .stamp-anchor:nth-child(3){left:58%}
+  .melt-hint{position:static;margin-top:28px}
+}
