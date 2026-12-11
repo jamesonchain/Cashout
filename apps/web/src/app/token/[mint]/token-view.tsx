@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { API_URL, ExitData, getApi, HolderDistribution, Trade, TradesData } from "@/app/components/api";
-import { AddressChip, EmptyState, ErrorState, FlagBadge } from "@/app/components/shared";
+import { AddressChip, CopyButton, EmptyState, ErrorState, FlagBadge } from "@/app/components/shared";
 import { timeAgo } from "@/lib/accuracy";
 import { compactMoney, dexName, money, percent, price, sharePercent } from "@/lib/format";
 import { flagViews, windowEstimate } from "@/lib/token";
@@ -194,6 +194,14 @@ function LiveTrades({ mint, symbol }: { mint: string; symbol: string }) {
   );
 }
 
+function TokenShareRow({ data }: { data: ExitData }) {
+  const [url, setUrl] = useState(`/token/${data.mint}`);
+  useEffect(() => setUrl(window.location.href), []);
+  const text = `A ${money(1000)} ${data.token_symbol} sale may take home ${money(data.exit_usd)} after a ${percent(data.haircut_pct)} haircut.`;
+  const intent = `https://x.com/intent/tweet?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;
+  return <div className="share-row"><a className="share-button" href={intent} target="_blank" rel="noreferrer">Share on X</a><CopyButton value={url} label="Copy link" /></div>;
+}
+
 export function TokenView({ data }: { data: ExitData }) {
   const [size, setSize] = useState(() => Math.min(1000, data.curve[data.curve.length - 1]?.size_usd ?? 1000));
   const flags = useMemo(() => flagViews(data.flags), [data.flags]);
@@ -218,6 +226,7 @@ export function TokenView({ data }: { data: ExitData }) {
         <Holders data={data} />
       </div>
       <LiveTrades mint={data.mint} symbol={data.token_symbol} />
+      <TokenShareRow data={data} />
       <p className="source-note">Pools, prices, holders and trades from CoinGecko API. Authorities checked on Solana mainnet. Estimates only, not a quote.</p>
     </main>
   );

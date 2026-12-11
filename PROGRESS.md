@@ -136,6 +136,10 @@ Substep E done: rebuilt `/developers` with plain language endpoint notes, copyab
 
 Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` with 30 passing tests, and `pnpm --filter @cashout/web build` passed.
 
+Substep F done: wallet and token pages now publish dynamic Open Graph and X metadata pointing to their 1200 by 630 image routes. Both image routes render a paper payslip card with paper value, take home, haircut and three stamped deductions. Wallet and token pages both have Share on X buttons with page specific text and links.
+
+Verification: fetched both production image routes. Each returned a 1200 by 630 PNG and the rendered cards were inspected. With the API unavailable in the local image check, both cards showed the honest unavailable state with zero placeholder deductions rather than invented values. `pnpm lint`, `pnpm typecheck`, `pnpm test` with 30 passing tests, and `pnpm --filter @cashout/web build` passed.
+
 Substep A done: added the shared application shell with navigation, wallet or token address search, attribution, estimates disclaimer, API status line, and reusable animated number, skeleton, error, empty, copy, address, flag, and tooltip components. The address search validates Solana base58 shape before routing. Screenshots reviewed at 1440 and 390 pixels are saved in `docs/screenshots/substep-a-home-1440.png` and `docs/screenshots/substep-a-home-390.png`.
 
 Verification: web lint, strict typecheck, unit tests, and Playwright smoke tests passed. The shared shell visual review found no overflow or contrast issue at the requested widths.
