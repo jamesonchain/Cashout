@@ -311,3 +311,13 @@ Fly.io: `fly.api.toml` (HTTP service on 8080, `/healthz` check every 15 seconds,
 Secret check: a production build with Fly and Vercel public URLs contained none of the server only variable names or key headers in `.next/static`, none of the real `.env` values anywhere in `.next`, and gitleaks found no leaks in the browser bundle. The only `NEXT_PUBLIC` variables are `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL`.
 
 Verification: 27 worker tests including health status and keypair parsing, web typecheck, lint and 26 tests, clippy clean. Not yet done: an actual Fly or Vercel deploy, which needs your accounts and secrets.
+
+## Landing signature scene, 2026-12-11
+
+Sub step 1 done: the Melt hero on `/`. A full screen scene shows the demo wallet's paper value in Geist Mono, counting up from zero in 1.2 seconds. A GSAP ScrollTrigger timeline, pinned and scroll scrubbed, then peels off price impact, pool fees and stuck value: each appears as a stamped label with a scale overshoot and a small shake, flies to its ledger row on the right, and the number rolls down by that amount until it lands on take home in #4FC3A1 with a short glow. The ledger ends with a wallet form; any address replays the same sequence with that wallet's real numbers from `/v1/wallet`. Every number comes from `meltSteps` (`src/lib/melt.ts`), and the last step lands exactly on the API's take home. Reduced motion shows the final ledger with no pin.
+
+Data: `loadDemo` (`src/app/home/data.ts`) reads `DEMO_WALLET` through the API and its biggest holding's exit curve, with the page regenerated in the background every five minutes. When `DEMO_WALLET` is unset, holds nothing priced, or the API does not answer, the page uses `src/fixtures/demo-wallet.json`, a real response captured on 2026-12-11 from public wallet 8CxUEpkDR1orYnk71te4yZDaTXAHi9cxoBC2D8Lwsi8L, and labels it as a saved snapshot with its date. The local `DEMO_WALLET` holds no priced positions on mainnet, so it shows the snapshot; setting `DEMO_WALLET` to the wallet above makes the hero live.
+
+Fix: GSAP pinning moves the pinned node into a spacer, which broke React's DOM reconciliation (`insertBefore` error, error boundary shown). The pinned section now sits inside a stable wrapper.
+
+Verification: 3 new Vitest tests for `meltSteps`, the ribbon profile and price against exit (29 total), typecheck, lint, production build; a Playwright run against a live build confirmed the counter ends at the API paper value and lands on take home after scrolling, with no console errors.
