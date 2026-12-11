@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anchor-lang = "0.32.1"
+bincode = "1.3"
 cashout-engine = { path = "../../crates/engine" }
 chrono = "0.4"
 depth_registry = { path = "../../programs/depth_registry" }

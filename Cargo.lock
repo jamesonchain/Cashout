@@ -973,6 +973,7 @@ name = "cashout-worker"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "bincode",
  "cashout-engine",
  "chrono",
  "depth_registry",

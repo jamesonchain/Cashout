@@ -2,6 +2,7 @@
 
 pub mod cg;
 pub mod ingest;
+pub mod registry;
 
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
