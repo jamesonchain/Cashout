@@ -1,8 +1,14 @@
 .git
-.next
-node_modules
+**/.next
+**/node_modules
+.pnpm-store
 target
 test-ledger
 .env
+.env.*
+!.env.example
+CLAUDE.md
 coverage
 test-results
+docs/screenshots
+**/*.log

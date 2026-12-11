@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { APP_NAME } from "@/brand";
-import { API_URL, ExitData } from "@/app/components/api";
+import { ExitData, serverApiUrl } from "@/app/components/api";
 import { isSolanaAddress } from "@/lib/address";
 import { TokenProblem, TokenView } from "./token-view";
 
@@ -13,7 +13,7 @@ type Result = { data: ExitData } | { code: string };
 /** Reads the exit once. Keeps the API's error code so the page can say what went wrong. */
 async function readExit(mint: string): Promise<Result> {
   try {
-    const response = await fetch(`${API_URL}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store" });
+    const response = await fetch(`${serverApiUrl()}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store" });
     if (response.ok) return { data: (await response.json()) as ExitData };
     const body = (await response.json().catch(() => ({}))) as { code?: string };
     return { code: body.code ?? "unavailable" };

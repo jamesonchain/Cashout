@@ -1,6 +1,7 @@
 //! Jupiter quote and accuracy primitives used by the calibration worker.
 
 pub mod cg;
+pub mod health;
 pub mod ingest;
 pub mod registry;
 

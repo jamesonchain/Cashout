@@ -1,0 +1,31 @@
+# Cashout API on Fly.io. Deploy from the repository root:
+#   fly deploy --config fly.api.toml
+# Secrets are set separately with `fly secrets set`; see docs/DEPLOY.md.
+app = "cashout-api"
+primary_region = "iad"
+
+[build]
+  dockerfile = "deploy/Dockerfile.api"
+
+[env]
+  APP_NAME = "Cashout"
+  RUST_LOG = "info"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  # Keep one machine up: the token stream is a long lived WebSocket.
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "15s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

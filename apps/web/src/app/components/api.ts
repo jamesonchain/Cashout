@@ -1,4 +1,9 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+/**
+ * Server side requests may use a private address (for example http://api:8080 inside Docker).
+ * API_INTERNAL_URL is not NEXT_PUBLIC, so it never reaches the browser bundle.
+ */
+const SERVER_API_URL = (typeof window === "undefined" ? process.env.API_INTERNAL_URL ?? API_URL : API_URL).replace(/\/$/, "");
 
 export type Deductions = { stuck_usd: number; fees_usd: number; price_impact_usd: number };
 
@@ -26,9 +31,13 @@ export async function getApi<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /** Server side fetch that returns null instead of throwing, so pages can render an honest state. */
+export function serverApiUrl(): string {
+  return SERVER_API_URL;
+}
+
 export async function getApiOrNull<T>(path: string, revalidateSeconds = 0): Promise<T | null> {
   try {
-    const response = await fetch(`${API_URL}${path}`, revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" });
+    const response = await fetch(`${SERVER_API_URL}${path}`, revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" });
     return response.ok ? ((await response.json()) as T) : null;
   } catch {
     return null;

@@ -111,14 +111,14 @@ struct CycleReport {
     last_error: Option<String>,
 }
 
-pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run(
+    heartbeat: Arc<cashout_worker::health::Heartbeat>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let database_url = env::var("DATABASE_URL")?;
     // Registry writes go to devnet only. SOLANA_RPC_URL is mainnet and is never used for writes.
     let rpc_url = env::var("REGISTRY_RPC_URL")
         .map_err(|_| "REGISTRY_RPC_URL must be set to a devnet RPC for registry writes")?;
-    let keypair_path = env::var("KEEPER_KEYPAIR_PATH")?;
-    let payer =
-        Arc::new(read_keypair_file(&keypair_path).map_err(|_| "keeper keypair could not be read")?);
+    let payer = Arc::new(load_keypair()?);
     let db = PgPoolOptions::new()
         .max_connections(4)
         .acquire_timeout(DB_TIMEOUT)
@@ -187,6 +187,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|error| format!(" error={error}"))
                 .unwrap_or_default()
         );
+        heartbeat.beat(chrono::Utc::now().timestamp());
         if let Err(error) = record_status(&db, &payer.pubkey(), &report).await {
             eprintln!("keeper: could not record status: {error}");
         }
@@ -195,6 +196,26 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         tokio::time::sleep(Duration::from_secs(interval)).await;
     }
+}
+
+/// The keeper keypair from `KEEPER_KEYPAIR_JSON` (a secret holding the JSON byte array, for
+/// hosts like Fly.io) or from the file at `KEEPER_KEYPAIR_PATH`. Errors never include key bytes.
+fn load_keypair() -> Result<Keypair, Box<dyn std::error::Error>> {
+    if let Ok(json) = env::var("KEEPER_KEYPAIR_JSON") {
+        return parse_keypair_json(&json)
+            .ok_or_else(|| "KEEPER_KEYPAIR_JSON is not a 64 byte keypair array".into());
+    }
+    let path = env::var("KEEPER_KEYPAIR_PATH")
+        .map_err(|_| "set KEEPER_KEYPAIR_JSON or KEEPER_KEYPAIR_PATH")?;
+    read_keypair_file(&path).map_err(|_| "keeper keypair could not be read".into())
+}
+
+fn parse_keypair_json(json: &str) -> Option<Keypair> {
+    let bytes: Vec<u8> = serde_json::from_str(json.trim()).ok()?;
+    if bytes.len() != 64 {
+        return None;
+    }
+    Keypair::try_from(bytes.as_slice()).ok()
 }
 
 fn env_u64(name: &str) -> Option<u64> {
@@ -520,6 +541,16 @@ mod tests {
             reserve_usd: reserve,
             volume_24h_usd: 10_000.0,
         }
+    }
+
+    #[test]
+    fn keypair_json_round_trips_and_rejects_bad_input() {
+        let keypair = Keypair::new();
+        let json = serde_json::to_string(&keypair.to_bytes().to_vec()).expect("json");
+        let parsed = parse_keypair_json(&json).expect("parses");
+        assert_eq!(parsed.pubkey(), keypair.pubkey());
+        assert!(parse_keypair_json("[1,2,3]").is_none());
+        assert!(parse_keypair_json("not json").is_none());
     }
 
     #[test]
