@@ -7,6 +7,7 @@ import { DiscoveryToken, getApi } from "./components/api";
 import { LiveStrip } from "./components/live-strip";
 import type { DemoData } from "./home/data";
 import { Melt } from "./home/melt";
+import { Story } from "./home/story";
 
 export default function HomeClient({ pitch, demo }: { pitch: string; demo: DemoData }) {
   const reduced = useReducedMotion() ?? false;
@@ -20,6 +21,7 @@ export default function HomeClient({ pitch, demo }: { pitch: string; demo: DemoD
       <h1 className="sr-only">{pitch} What the market may actually pay.</h1>
       <LiveStrip />
       <Melt demo={demo} progressRef={progress} reduced={reduced} />
+      <Story demo={demo} reduced={reduced} />
       <section className="discovery" id="how">
         <div><p className="eyebrow">What is moving</p><h2>Start with the market.</h2></div>
         <div className="token-strip">
