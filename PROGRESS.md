@@ -132,6 +132,10 @@ Next: complete the stricter product page acceptance pass. Before a public launch
 
 ## Current acceptance pass
 
+Substep E done: rebuilt `/developers` with plain language endpoint notes, copyable real request and SDK examples, a build time trimmed token response, OpenAPI link, registry program link and the 120 requests per IP per minute limit. `/about` now explains the three deductions with a captured public wallet example, flag meanings, upstream source mapping and honest limits. `/docs` redirects to the API OpenAPI route and is included in the sitemap.
+
+Verification: `pnpm lint`, `pnpm typecheck`, `pnpm test` with 30 passing tests, and `pnpm --filter @cashout/web build` passed.
+
 Substep A done: added the shared application shell with navigation, wallet or token address search, attribution, estimates disclaimer, API status line, and reusable animated number, skeleton, error, empty, copy, address, flag, and tooltip components. The address search validates Solana base58 shape before routing. Screenshots reviewed at 1440 and 390 pixels are saved in `docs/screenshots/substep-a-home-1440.png` and `docs/screenshots/substep-a-home-390.png`.
 
 Verification: web lint, strict typecheck, unit tests, and Playwright smoke tests passed. The shared shell visual review found no overflow or contrast issue at the requested widths.
