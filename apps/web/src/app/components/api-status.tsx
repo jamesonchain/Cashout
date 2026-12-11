@@ -10,6 +10,8 @@ export function ApiStatus() {
   const [status, setStatus] = useState<Status>({ state: "checking" });
   useEffect(() => {
     let active = true;
+    let idleHandle: number | undefined;
+    let startTimer: number | undefined;
     const check = async () => {
       let up = false;
       try {
@@ -22,9 +24,11 @@ export function ApiStatus() {
       }
       if (active) setStatus({ state: up ? "up" : "down", checkedAt: new Date() });
     };
-    void check();
+    const start = () => { void check(); };
+    if (typeof window.requestIdleCallback === "function") idleHandle = window.requestIdleCallback(start, { timeout: 1500 });
+    else startTimer = window.setTimeout(start, 800);
     const interval = window.setInterval(check, 60_000);
-    return () => { active = false; window.clearInterval(interval); };
+    return () => { active = false; if (idleHandle !== undefined) window.cancelIdleCallback(idleHandle); if (startTimer !== undefined) window.clearTimeout(startTimer); window.clearInterval(interval); };
   }, []);
   const time = status.state === "checking" ? "" : status.checkedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return (
