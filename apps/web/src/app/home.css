@@ -4,7 +4,8 @@
 .melt-grid{position:relative;z-index:1;width:100%;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:56px;align-items:center;padding:40px 0}
 .melt-stage{position:relative;display:grid;gap:14px;align-content:center;min-height:60vh}
 .melt-stage .eyebrow{margin:0}
-.melt-caption{margin:0;color:var(--muted);font-size:15px}
+.melt-caption{margin:0;color:#b4bcc8;font-size:15px}
+.melt-stage .eyebrow,.melt-caption,.ribbon-note{text-shadow:0 1px 12px rgba(11,13,16,.9)}
 .melt-number{font:500 clamp(48px,9.5vw,148px)/0.95 var(--mono);letter-spacing:-.06em;color:var(--paper);font-variant-numeric:tabular-nums;white-space:nowrap}
 .melt-number.landed{color:var(--gain)}
 .melt-stamps{position:relative;height:0}
@@ -44,3 +45,8 @@
   .stamp-anchor:nth-child(3){left:58%}
   .melt-hint{position:static;margin-top:28px}
 }
+.ribbon{position:absolute;inset:12% -6% 4% -6%;z-index:0;pointer-events:none;opacity:.55}
+.ribbon-svg,.ribbon-gl{width:100%;height:100%;display:block}
+.ribbon-glow{filter:blur(18px)}
+.ribbon-note{margin:0;color:#b4bcc8;font-size:12px;max-width:420px;line-height:1.5}
+@media(max-width:860px){.ribbon{inset:2% -20% 45% -20%;opacity:.7}.ribbon-glow{filter:blur(10px)}}
