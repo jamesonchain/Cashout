@@ -23,7 +23,7 @@ export function NavSearch({ onOpenPalette }: { onOpenPalette: () => void }) {
         aria-invalid={state.status === "invalid"}
         aria-describedby="nav-address-status"
       />
-      <button type="button" className="kbd-hint" onClick={onOpenPalette} aria-label="Open command palette">⌘K</button>
+      <button type="button" className="kbd-hint" onClick={onOpenPalette} aria-label="⌘K Open command palette">⌘K</button>
       <span id="nav-address-status" className="nav-search-status" aria-live="polite">
         {state.status === "invalid" ? "That is not a Solana address." : null}
         {state.status === "checking" ? "Checking the address." : null}
