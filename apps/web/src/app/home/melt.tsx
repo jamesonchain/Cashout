@@ -8,6 +8,7 @@ import { isSolanaAddress, shortAddress } from "@/lib/address";
 import { money } from "@/lib/format";
 import { meltSteps, WalletSummary } from "@/lib/melt";
 import type { DemoData } from "./data";
+import { Ribbon } from "./ribbon";
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -35,6 +36,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
   const rowAnchors = useRef<(HTMLDivElement | null)[]>([]);
   const rows = useRef<(HTMLDivElement | null)[]>([]);
   const totalRow = useRef<HTMLDivElement>(null);
+  const hint = useRef<HTMLParagraphElement>(null);
   const timeline = useRef<gsap.core.Timeline | null>(null);
   const replaying = useRef(false);
   const [counterText, setCounterText] = useState(() => money(reduced ? demo.wallet.take_home_total_usd : 0));
@@ -57,6 +59,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
         paused: true,
         onUpdate: () => { progressRef.current = tl.progress(); },
       });
+      if (hint.current) tl.to(hint.current, { autoAlpha: 0, duration: 0.15 }, 0.02);
       steps.forEach((step, index) => {
         const at = 0.15 + index * 1;
         const stamp = stamps.current[index];
@@ -146,6 +149,8 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     // GSAP wraps a pinned element in a spacer; this wrapper keeps React's own DOM order intact.
     <div className="pin-wrap">
     <section ref={scene} className={`melt ${reduced ? "melt-static" : ""}`} aria-labelledby="melt-title" data-source={shown.source.kind} data-address={shown.wallet.address} data-paper={shown.wallet.paper_total_usd.toFixed(2)} data-take-home={shown.wallet.take_home_total_usd.toFixed(2)}>
+      {/* The ribbon is the demo wallet's biggest holding: its width follows that token's real exit rate. */}
+      <Ribbon curve={demo.depth.curve} progressRef={progressRef} reduced={reduced} />
       <div className="melt-grid">
         <div className="melt-stage">
           <p className="eyebrow" id="melt-title">A payslip for a Solana bag</p>
@@ -162,7 +167,8 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
               </div>
             ))}
           </div>
-          {!reduced ? <p className="melt-hint" aria-hidden="true">Scroll to cash out</p> : null}
+          {!reduced ? <p ref={hint} className="melt-hint" aria-hidden="true">Scroll to cash out</p> : null}
+          <p className="ribbon-note">Behind the number: the depth of {demo.depth.token_symbol}, the biggest holding. It thins where a bigger sale loses more.</p>
         </div>
         <aside className="melt-ledger" aria-label="Payslip ledger">
           <div className="ledger-head"><span>Payslip</span><span>{shortAddress(shown.wallet.address)}</span></div>
