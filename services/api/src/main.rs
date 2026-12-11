@@ -27,6 +27,7 @@ use std::{
 use tracing::info;
 
 mod market;
+mod onchain;
 
 #[derive(Clone)]
 struct AppState {
@@ -35,6 +36,9 @@ struct AppState {
     http: reqwest::Client,
     helius_api_key: Option<String>,
     solana_rpc_url: String,
+    /// Devnet RPC for registry reads. Never sent to clients.
+    registry_rpc_url: String,
+    registry_cache: Arc<tokio::sync::Mutex<Option<(Instant, serde_json::Value)>>>,
 }
 type RateLimiter = Arc<Mutex<HashMap<IpAddr, RateWindow>>>;
 struct RateWindow {
@@ -1241,7 +1245,21 @@ struct RegistryRow {
 }
 
 /// Tracked tokens with their latest confirmed registry write and latest attempt.
+const REGISTRY_CACHE: Duration = Duration::from_secs(15);
+
 async fn registry(State(state): State<AppState>) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut cache = state.registry_cache.lock().await;
+    if let Some((at, value)) = cache.as_ref()
+        && at.elapsed() < REGISTRY_CACHE
+    {
+        return Ok(Json(value.clone()));
+    }
+    let value = build_registry(&state).await?;
+    *cache = Some((Instant::now(), value.clone()));
+    Ok(Json(value))
+}
+
+async fn build_registry(state: &AppState) -> Result<serde_json::Value, ApiError> {
     let rows = sqlx::query_as::<_, RegistryRow>(
         "WITH tracked AS (SELECT mint, symbol, name FROM tokens), \
          confirmed AS (SELECT DISTINCT ON (mint) mint, signature, slot, updated_at FROM registry_updates WHERE status = 'confirmed' ORDER BY mint, updated_at DESC), \
@@ -1254,9 +1272,23 @@ async fn registry(State(state): State<AppState>) -> Result<Json<serde_json::Valu
     .fetch_all(&state.db)
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?;
+    let mints: Vec<String> = rows.iter().map(|row| row.mint.clone()).collect();
+    let (onchain, current_slot, onchain_error) =
+        match onchain::read_depths(&state.http, &state.registry_rpc_url, &mints).await {
+            Ok((depths, slot)) => (depths, slot, None),
+            Err(error) => {
+                tracing::warn!(detail = %error, "registry read failed");
+                (
+                    vec![None; mints.len()],
+                    None,
+                    Some("devnet registry read failed"),
+                )
+            }
+        };
     let tokens = rows
         .into_iter()
-        .map(|row| {
+        .zip(onchain)
+        .map(|(row, depth)| {
             serde_json::json!({
                 "mint": row.mint,
                 "symbol": row.symbol,
@@ -1272,15 +1304,21 @@ async fn registry(State(state): State<AppState>) -> Result<Json<serde_json::Valu
                     "updated_at": row.last_attempt_at,
                 })),
                 "confirmed_updates": row.confirmed_updates,
+                "depth_address": onchain::depth_address(&row.mint).map(|address| address.to_string()),
+                "onchain": depth,
             })
         })
         .collect::<Vec<_>>();
-    Ok(Json(serde_json::json!({
-        "program_id": "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ",
+    Ok(serde_json::json!({
+        "program_id": onchain::PROGRAM_ID,
         "cluster": "devnet",
+        "haircut_sizes_usd": [1_000, 5_000, 25_000, 100_000],
+        "current_slot": current_slot,
+        "read_at": chrono::Utc::now().to_rfc3339(),
+        "onchain_error": onchain_error,
         "tokens": tokens,
         "keeper": keeper_status(&state.db).await,
-    })))
+    }))
 }
 async fn docs() -> Json<serde_json::Value> {
     Json(
@@ -1357,6 +1395,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         helius_api_key: env::var("HELIUS_API_KEY")
             .ok()
             .filter(|value| !value.is_empty()),
+        registry_rpc_url: env::var("REGISTRY_RPC_URL")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "https://api.devnet.solana.com".to_owned()),
+        registry_cache: Arc::new(tokio::sync::Mutex::new(None)),
         solana_rpc_url: env::var("SOLANA_RPC_URL")
             .unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".to_owned()),
         coingecko: CoinGeckoClient::new(cg_key)

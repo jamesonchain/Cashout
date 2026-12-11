@@ -34,3 +34,8 @@ export async function getApiOrNull<T>(path: string, revalidateSeconds = 0): Prom
     return null;
   }
 }
+
+export type OnChainDepth = { address: string; spot_price_micro_usd: number; haircut_bps: [number, number, number, number]; max_clean_exit_usd: number; confidence: number; flags: number; version: number; updated_slot: number; updated_unix: number };
+export type RegistryToken = { mint: string; symbol: string | null; name: string | null; depth_address: string | null; last_confirmed: { signature: string; slot: number; updated_at: string } | null; last_attempt: { status: string; error: string | null; updated_at: string } | null; confirmed_updates: number; onchain: OnChainDepth | null };
+export type KeeperStatus = { authority: string; balance_lamports: number; min_balance_lamports: number; low_balance: boolean; last_cycle_at: string; tracked: number; planned: number; skipped_unchanged: number; confirmed: number; failed: number; transactions: number; priority_fee_micro_lamports: number; last_error: string | null };
+export type RegistryData = { program_id: string; cluster: string; haircut_sizes_usd: number[]; current_slot: number | null; read_at: string; onchain_error: string | null; tokens: RegistryToken[]; keeper: KeeperStatus | null };

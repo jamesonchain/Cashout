@@ -126,7 +126,7 @@ type TradeSource = "connecting" | "stream" | "polling" | "offline";
 function LiveTrades({ mint, symbol }: { mint: string; symbol: string }) {
   const [trades, setTrades] = useState<Trade[]>([]);
   const [source, setSource] = useState<TradeSource>("connecting");
-  const [now, setNow] = useState(() => Date.now());
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
     let active = true;
     let streamed = false;
@@ -160,6 +160,7 @@ function LiveTrades({ mint, symbol }: { mint: string; symbol: string }) {
     }
     // If no trades arrive over the stream within six seconds, poll every five.
     const fallback = window.setTimeout(() => { if (!streamed) startPolling(); }, 6000);
+    setNow(Date.now());
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => {
       active = false;
@@ -180,7 +181,7 @@ function LiveTrades({ mint, symbol }: { mint: string; symbol: string }) {
               <span className={`kind ${trade.kind === "sell" ? "sell" : "buy"}`}>{trade.kind === "sell" ? "Sell" : "Buy"}</span>
               <span className="num">{trade.volume_usd !== null ? money(trade.volume_usd) : "No value"}</span>
               <span className="num muted">{trade.price_usd !== null ? `${price(trade.price_usd)} per ${symbol}` : ""}</span>
-              <a className="muted" href={`https://solscan.io/tx/${trade.tx_hash}`} target="_blank" rel="noreferrer">{timeAgo(Date.parse(trade.block_timestamp), now)}</a>
+              <a className="muted" href={`https://solscan.io/tx/${trade.tx_hash}`} target="_blank" rel="noreferrer">{now === null ? trade.block_timestamp.slice(11, 19) : timeAgo(Date.parse(trade.block_timestamp), now)}</a>
             </li>
           ))}
         </ol>
