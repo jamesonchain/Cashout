@@ -475,13 +475,14 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
                 });
                 (result.haircut_pct * 100.0).round().clamp(0.0, 10_000.0) as u16
             });
-            let clean = estimate(&ExitInput {
+            // Clean exit and confidence come from the engine at the largest registry size.
+            let largest = estimate(&ExitInput {
                 spot_price_usd: spot,
                 position_usd: 100_000.0,
                 pools: pools.clone(),
                 flags: Default::default(),
-            })
-            .max_clean_exit_usd;
+            });
+            let clean = largest.max_clean_exit_usd;
             Some((
                 depth,
                 PlannedUpdate {
@@ -490,7 +491,7 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
                         spot_price_micro_usd: spot_price_micro_usd as u64,
                         haircut_bps,
                         max_clean_exit_usd: clean.round().max(0.0) as u64,
-                        confidence: 50,
+                        confidence: largest.confidence,
                         flags: 0,
                     },
                 },
@@ -519,6 +520,17 @@ mod tests {
             reserve_usd: reserve,
             volume_24h_usd: 10_000.0,
         }
+    }
+
+    #[test]
+    fn confidence_comes_from_the_engine() {
+        let thin = build_updates(&[row(MINT_A, Some(0.01), 5_000.0)]);
+        let deep = build_updates(&[
+            row(MINT_B, Some(0.01), 900_000.0),
+            row(MINT_B, Some(0.01), 400_000.0),
+        ]);
+        assert!(deep[0].values.confidence > thin[0].values.confidence);
+        assert_ne!(thin[0].values.confidence, 50);
     }
 
     #[test]

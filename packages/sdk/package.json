@@ -4,5 +4,11 @@
   "private": true,
   "type": "module",
   "main": "src/index.ts",
-  "dependencies": { "@solana/web3.js": "^1.98.4" }
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "example": "node --experimental-strip-types --no-warnings examples/read-depth.ts"
+  },
+  "dependencies": { "@coral-xyz/anchor": "^0.32.1", "@solana/web3.js": "^1.98.4" },
+  "devDependencies": { "@types/bn.js": "^5.1.6", "typescript": "5.8.3", "vitest": "3.2.0", "@types/node": "22.15.30" }
 }

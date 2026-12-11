@@ -10,7 +10,7 @@ importers:
     devDependencies:
       '@coral-xyz/anchor':
         specifier: ^0.32.1
-        version: 0.32.1(typescript@5.8.3)
+        version: 0.32.1(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)
       '@types/bn.js':
         specifier: ^5.1.6
         version: 5.2.0
@@ -96,9 +96,25 @@ importers:
 
   packages/sdk:
     dependencies:
+      '@coral-xyz/anchor':
+        specifier: ^0.32.1
+        version: 0.32.1(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)
       '@solana/web3.js':
         specifier: ^1.98.4
         version: 1.99.0(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)
+    devDependencies:
+      '@types/bn.js':
+        specifier: ^5.1.6
+        version: 5.2.0
+      '@types/node':
+        specifier: 22.15.30
+        version: 22.15.30
+      typescript:
+        specifier: 5.8.3
+        version: 5.8.3
+      vitest:
+        specifier: 3.2.0
+        version: 3.2.0(@types/node@22.15.30)
 
 packages:
 
@@ -2932,10 +2948,10 @@ snapshots:
 
   '@coral-xyz/anchor-errors@0.31.1': {}
 
-  '@coral-xyz/anchor@0.32.1(typescript@5.8.3)':
+  '@coral-xyz/anchor@0.32.1(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)':
     dependencies:
       '@coral-xyz/anchor-errors': 0.31.1
-      '@coral-xyz/borsh': 0.31.1(@solana/web3.js@1.99.0(typescript@5.8.3))
+      '@coral-xyz/borsh': 0.31.1(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0))
       '@noble/hashes': 1.8.0
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)
       bn.js: 5.2.5
@@ -2953,7 +2969,7 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@coral-xyz/borsh@0.31.1(@solana/web3.js@1.99.0(typescript@5.8.3))':
+  '@coral-xyz/borsh@0.31.1(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0))':
     dependencies:
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@5.8.3)(utf-8-validate@6.1.0)
       bn.js: 5.2.5

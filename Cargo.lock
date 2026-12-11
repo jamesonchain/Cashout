@@ -932,12 +932,14 @@ dependencies = [
 name = "cashout-api"
 version = "0.1.0"
 dependencies = [
+ "anchor-lang",
  "axum",
  "base64 0.22.1",
  "bs58 0.2.5",
  "cashout-coingecko",
  "cashout-engine",
  "chrono",
+ "depth_registry",
  "dotenvy",
  "futures-util",
  "reqwest",

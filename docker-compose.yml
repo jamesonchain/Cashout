@@ -17,6 +17,7 @@ services:
       COINGECKO_API_KEY: ${COINGECKO_API_KEY}
       HELIUS_API_KEY: ${HELIUS_API_KEY:-}
       SOLANA_RPC_URL: ${SOLANA_RPC_URL:-https://api.mainnet-beta.solana.com}
+      REGISTRY_RPC_URL: ${REGISTRY_RPC_URL:-https://api.devnet.solana.com}
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/cashout
       REDIS_URL: redis://redis:6379
     ports: ["8080:8080"]
