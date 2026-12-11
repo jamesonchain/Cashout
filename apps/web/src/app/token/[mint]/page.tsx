@@ -18,7 +18,7 @@ type Result = { data: ExitData } | { code: string };
 /** Reads the exit once. Keeps the API's error code so the page can say what went wrong. */
 async function readExit(mint: string): Promise<Result> {
   try {
-    const response = await fetch(`${serverApiUrl()}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store" });
+    const response = await fetch(`${serverApiUrl()}/v1/token/${encodeURIComponent(mint)}/exit?size_usd=1000`, { cache: "no-store", signal: AbortSignal.timeout(8_000) });
     if (response.ok) return { data: (await response.json()) as ExitData };
     const body = (await response.json().catch(() => ({}))) as { code?: string };
     return { code: body.code ?? "unavailable" };
