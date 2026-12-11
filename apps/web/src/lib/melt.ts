@@ -48,3 +48,16 @@ export function priceVersusExit(curve: CurvePoint[], size: number): { size: numb
   const at = interpolate(curve, size);
   return { size: at.size, exit: at.exit, lost: at.size - at.exit, lostPct: at.size > 0 ? ((at.size - at.exit) / at.size) * 100 : 0 };
 }
+
+/**
+ * Formats `value` in the exact shape of `template` (a formatted final value), padding with
+ * leading zeros. With tabular figures the counter keeps one width from zero to the end.
+ */
+export function odometer(template: string, value: number): string {
+  const cents = template.includes(".");
+  const digits = String(Math.round(Math.max(0, value) * (cents ? 100 : 1)));
+  const slots = template.replace(/\D/g, "").length;
+  const padded = digits.length >= slots ? digits.slice(-slots) : digits.padStart(slots, "0");
+  let index = 0;
+  return template.replace(/\d/g, () => padded[index++] ?? "0");
+}

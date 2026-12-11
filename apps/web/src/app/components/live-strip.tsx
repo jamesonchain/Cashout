@@ -37,7 +37,8 @@ export function LiveStrip() {
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => { active = false; window.clearInterval(refresh); window.clearInterval(tick); };
   }, []);
-  if (!samples.length) return null;
+  // Reserve the strip's height before data arrives so the hero below never shifts.
+  if (!samples.length) return <div className="live-strip live-strip-placeholder" aria-hidden="true" />;
   return (
     <section className="live-strip" aria-label="Latest predictions checked against Jupiter quotes">
       <span className="live-strip-label">
