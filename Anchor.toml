@@ -8,9 +8,11 @@ skip-lint = false
 
 [programs.localnet]
 depth_registry = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ"
+guarded_vault = "8fsdWKy1xWfNoyhQdTeqevhWPiHM4dHq9BrF1JZXpdo7"
 
 [programs.devnet]
 depth_registry = "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ"
+guarded_vault = "8fsdWKy1xWfNoyhQdTeqevhWPiHM4dHq9BrF1JZXpdo7"
 
 [provider]
 cluster = "Localnet"

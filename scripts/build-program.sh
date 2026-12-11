@@ -41,8 +41,8 @@ if [ "$anchor_version" != "1.2.2" ]; then
   exit 1
 fi
 
-# Remove the previous artifact so a cached build for another mode can never be reused.
-rm -f "$ARTIFACT" "$MODE_FILE"
+# Remove the previous artifacts so a cached build for another mode can never be reused.
+rm -f "$ARTIFACT" "$MODE_FILE" target/deploy/guarded_vault.so
 NO_DNA=1 anchor build --tools-version "$PLATFORM_TOOLS_VERSION" --arch "$SBPF_ARCH" -- ${cargo_args[@]+"${cargo_args[@]}"}
 
 # The program keypair must never be regenerated. Fail if it drifts.

@@ -1,0 +1,23 @@
+[package]
+name = "guarded_vault"
+version = "0.1.0"
+description = "Refuses deposits larger than the market can take back cleanly"
+edition = "2021"
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "guarded_vault"
+
+[features]
+no-entrypoint = []
+no-idl = []
+no-log-ix-name = []
+cpi = ["no-entrypoint"]
+default = []
+idl-build = ["anchor-lang/idl-build"]
+
+[dependencies]
+anchor-lang = { version = "0.32.1", features = ["init-if-needed"] }
+# default-features off so this crate never turns strict-mint on for a devnet registry build.
+depth_registry = { path = "../depth_registry", default-features = false, features = ["cpi"] }
