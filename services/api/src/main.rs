@@ -529,8 +529,58 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
     })
 }
 
-async fn healthz() -> &'static str {
-    "ok"
+#[derive(Serialize, FromRow)]
+struct KeeperStatus {
+    authority: String,
+    balance_lamports: i64,
+    min_balance_lamports: i64,
+    low_balance: bool,
+    last_cycle_at: String,
+    tracked: i32,
+    planned: i32,
+    skipped_unchanged: i32,
+    confirmed: i32,
+    failed: i32,
+    transactions: i32,
+    priority_fee_micro_lamports: i64,
+    last_error: Option<String>,
+}
+
+async fn keeper_status(db: &PgPool) -> Option<KeeperStatus> {
+    sqlx::query_as::<_, KeeperStatus>("SELECT authority, balance_lamports, min_balance_lamports, low_balance, last_cycle_at::text AS last_cycle_at, tracked, planned, skipped_unchanged, confirmed, failed, transactions, priority_fee_micro_lamports, last_error FROM keeper_status WHERE id = 1")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+}
+
+/// Always 200 while the API runs. Reports the registry keeper, including a low balance.
+async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
+    let keeper = keeper_status(&state.db).await;
+    let warnings: Vec<&str> = keeper
+        .as_ref()
+        .filter(|status| status.low_balance)
+        .map(|_| vec!["keeper balance is low; registry updates are paused"])
+        .unwrap_or_default();
+    Json(serde_json::json!({
+        "status": "ok",
+        "warnings": warnings,
+        "keeper": keeper.map(|status| serde_json::json!({
+            "authority": status.authority,
+            "balance_sol": status.balance_lamports as f64 / 1e9,
+            "min_balance_sol": status.min_balance_lamports as f64 / 1e9,
+            "low_balance": status.low_balance,
+            "last_cycle_at": status.last_cycle_at,
+            "tracked": status.tracked,
+            "planned": status.planned,
+            "skipped_unchanged": status.skipped_unchanged,
+            "confirmed": status.confirmed,
+            "failed": status.failed,
+            "transactions": status.transactions,
+            "priority_fee_micro_lamports": status.priority_fee_micro_lamports,
+            "last_error": status.last_error,
+        })),
+    }))
 }
 async fn token_exit(
     Path(mint): Path<String>,
@@ -1176,9 +1226,61 @@ async fn discovery(
     .map_err(|error| ApiError::internal(error.to_string()))?;
     Ok(Json(rows.into_iter().map(|(mint, symbol, name)| serde_json::json!({ "mint": mint, "symbol": symbol, "name": name })).collect()))
 }
-async fn registry(State(state): State<AppState>) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
-    let rows = sqlx::query_as::<_, (String, String, i64, String)>("SELECT mint, signature, slot, updated_at FROM (SELECT DISTINCT ON (mint) mint, signature, slot, updated_at::text AS updated_at, updated_at AS sort_at FROM registry_updates WHERE status = 'confirmed' ORDER BY mint, updated_at DESC) latest ORDER BY sort_at DESC LIMIT 100").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
-    Ok(Json(rows.into_iter().map(|(mint, signature, slot, updated_at)| serde_json::json!({ "mint": mint, "signature": signature, "slot": slot, "updated_at": updated_at })).collect()))
+#[derive(FromRow)]
+struct RegistryRow {
+    mint: String,
+    symbol: Option<String>,
+    name: Option<String>,
+    signature: Option<String>,
+    slot: Option<i64>,
+    confirmed_at: Option<String>,
+    last_status: Option<String>,
+    last_error: Option<String>,
+    last_attempt_at: Option<String>,
+    confirmed_updates: i64,
+}
+
+/// Tracked tokens with their latest confirmed registry write and latest attempt.
+async fn registry(State(state): State<AppState>) -> Result<Json<serde_json::Value>, ApiError> {
+    let rows = sqlx::query_as::<_, RegistryRow>(
+        "WITH tracked AS (SELECT mint, symbol, name FROM tokens), \
+         confirmed AS (SELECT DISTINCT ON (mint) mint, signature, slot, updated_at FROM registry_updates WHERE status = 'confirmed' ORDER BY mint, updated_at DESC), \
+         attempt AS (SELECT DISTINCT ON (mint) mint, status, error, updated_at FROM registry_updates ORDER BY mint, updated_at DESC), \
+         counts AS (SELECT mint, count(*) FILTER (WHERE status = 'confirmed') AS confirmed_updates FROM registry_updates GROUP BY mint) \
+         SELECT t.mint, t.symbol, t.name, c.signature, c.slot, c.updated_at::text AS confirmed_at, a.status AS last_status, a.error AS last_error, a.updated_at::text AS last_attempt_at, coalesce(n.confirmed_updates, 0) AS confirmed_updates \
+         FROM tracked t LEFT JOIN confirmed c USING (mint) LEFT JOIN attempt a USING (mint) LEFT JOIN counts n USING (mint) \
+         ORDER BY c.updated_at DESC NULLS LAST, t.mint LIMIT 200",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    let tokens = rows
+        .into_iter()
+        .map(|row| {
+            serde_json::json!({
+                "mint": row.mint,
+                "symbol": row.symbol,
+                "name": row.name,
+                "last_confirmed": row.signature.map(|signature| serde_json::json!({
+                    "signature": signature,
+                    "slot": row.slot,
+                    "updated_at": row.confirmed_at,
+                })),
+                "last_attempt": row.last_status.map(|status| serde_json::json!({
+                    "status": status,
+                    "error": row.last_error,
+                    "updated_at": row.last_attempt_at,
+                })),
+                "confirmed_updates": row.confirmed_updates,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(Json(serde_json::json!({
+        "program_id": "4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ",
+        "cluster": "devnet",
+        "tokens": tokens,
+        "keeper": keeper_status(&state.db).await,
+    })))
 }
 async fn docs() -> Json<serde_json::Value> {
     Json(

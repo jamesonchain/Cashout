@@ -1,16 +1,20 @@
-use anchor_lang::{InstructionData, ToAccountMetas};
+//! Registry keeper: every cycle it refreshes pool snapshots, computes depth for the top tracked
+//! tokens, skips tokens that have not moved, and writes the rest to the devnet registry in
+//! packed transactions. Every attempt is recorded in `registry_updates`.
+
 use cashout_engine::{ExitInput, PoolSnapshot, estimate};
 use cashout_worker::ingest;
-use depth_registry::{UpsertDepthArgs, accounts, instruction};
-use solana_client::rpc_client::RpcClient;
+use cashout_worker::registry::{
+    self, DepthValues, PlannedUpdate, RegistryRpc, RetryPolicy, SendError, Thresholds,
+};
+use solana_client::{client_error::ClientError, rpc_client::RpcClient};
 use solana_sdk::{
     commitment_config::CommitmentConfig,
-    instruction::Instruction,
+    hash::Hash,
     pubkey::Pubkey,
-    signature::{Keypair, Signer, read_keypair_file},
-    transaction::Transaction,
+    signature::{Keypair, Signature, Signer, read_keypair_file},
+    transaction::{Transaction, TransactionError},
 };
-use solana_system_interface::program as system_program;
 use sqlx::{PgPool, Row, postgres::PgPoolOptions};
 use std::{collections::BTreeMap, env, str::FromStr, sync::Arc, time::Duration};
 
@@ -20,15 +24,91 @@ const MAX_MINTS_PER_CYCLE: usize = 100;
 // Upper bounds per phase. A stalled network read is logged and the cycle moves on.
 const INGEST_TIMEOUT: Duration = Duration::from_secs(300);
 const DB_TIMEOUT: Duration = Duration::from_secs(30);
+/// Rent for one TokenDepth account (92 bytes) on Solana, rounded up, plus a fee margin.
+const LAMPORTS_PER_NEW_ACCOUNT: u64 = 1_600_000;
+const LAMPORTS_PER_TRANSACTION: u64 = 50_000;
+const DEFAULT_MIN_BALANCE_LAMPORTS: u64 = 50_000_000;
 
-#[derive(Debug)]
-struct RegistryUpdate {
-    mint: Pubkey,
-    spot_price_micro_usd: u64,
-    haircut_bps: [u16; 4],
-    max_clean_exit_usd: u64,
-    confidence: u8,
-    flags: u16,
+type RegistryUpdate = PlannedUpdate;
+
+/// The real devnet RPC behind the keeper core's trait.
+struct DevnetRpc {
+    client: RpcClient,
+}
+
+fn classify(error: &ClientError) -> SendError {
+    // Error text from the client can include the RPC URL; keep only the kind.
+    match error.get_transaction_error() {
+        Some(TransactionError::BlockhashNotFound) | None => {
+            SendError::Transient(format!("{:?}", error.kind).chars().take(240).collect())
+        }
+        Some(other) => SendError::Rejected(other.to_string()),
+    }
+}
+
+fn short(error: &ClientError) -> String {
+    format!("{:?}", error.kind).chars().take(240).collect()
+}
+
+impl RegistryRpc for DevnetRpc {
+    fn latest_blockhash(&self) -> Result<Hash, String> {
+        self.client
+            .get_latest_blockhash()
+            .map_err(|error| short(&error))
+    }
+    fn slot(&self) -> Result<u64, String> {
+        self.client.get_slot().map_err(|error| short(&error))
+    }
+    fn balance(&self, address: &Pubkey) -> Result<u64, String> {
+        self.client
+            .get_balance(address)
+            .map_err(|error| short(&error))
+    }
+    fn accounts(&self, keys: &[Pubkey]) -> Result<Vec<Option<Vec<u8>>>, String> {
+        self.client
+            .get_multiple_accounts(keys)
+            .map(|accounts| {
+                accounts
+                    .into_iter()
+                    .map(|account| account.map(|value| value.data))
+                    .collect()
+            })
+            .map_err(|error| short(&error))
+    }
+    fn recent_priority_fees(&self, writable: &[Pubkey]) -> Result<Vec<u64>, String> {
+        self.client
+            .get_recent_prioritization_fees(writable)
+            .map(|fees| fees.into_iter().map(|fee| fee.prioritization_fee).collect())
+            .map_err(|error| short(&error))
+    }
+    fn send_and_confirm(&self, transaction: &Transaction) -> Result<(Signature, u64), SendError> {
+        let signature = self
+            .client
+            .send_and_confirm_transaction(transaction)
+            .map_err(|error| classify(&error))?;
+        let slot = self
+            .client
+            .get_signature_statuses(&[signature])
+            .ok()
+            .and_then(|response| response.value.into_iter().next().flatten())
+            .map_or(0, |status| status.slot);
+        Ok((signature, slot))
+    }
+}
+
+#[derive(Debug, Default)]
+struct CycleReport {
+    balance_lamports: u64,
+    min_balance_lamports: u64,
+    low_balance: bool,
+    tracked: usize,
+    planned: usize,
+    skipped_unchanged: usize,
+    confirmed: usize,
+    failed: usize,
+    transactions: usize,
+    priority_fee: u64,
+    last_error: Option<String>,
 }
 
 pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,9 +117,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let rpc_url = env::var("REGISTRY_RPC_URL")
         .map_err(|_| "REGISTRY_RPC_URL must be set to a devnet RPC for registry writes")?;
     let keypair_path = env::var("KEEPER_KEYPAIR_PATH")?;
-    let payer = Arc::new(
-        read_keypair_file(&keypair_path).map_err(|error| format!("keeper keypair: {error}"))?,
-    );
+    let payer =
+        Arc::new(read_keypair_file(&keypair_path).map_err(|_| "keeper keypair could not be read")?);
     let db = PgPoolOptions::new()
         .max_connections(4)
         .acquire_timeout(DB_TIMEOUT)
@@ -49,17 +128,27 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .connect(&database_url)
         .await
         .map_err(|_| "database connection failed")?;
-    let rpc = RpcClient::new_with_commitment(rpc_url, CommitmentConfig::confirmed());
+    let rpc = Arc::new(DevnetRpc {
+        client: RpcClient::new_with_timeout_and_commitment(
+            rpc_url,
+            Duration::from_secs(30),
+            CommitmentConfig::confirmed(),
+        ),
+    });
     let program_id = Pubkey::from_str(PROGRAM_ID)?;
-    ensure_config(&rpc, payer.as_ref(), program_id)?;
-    let interval = env::var("KEEPER_INTERVAL_SECONDS")
+    let config = registry::config_address(&program_id);
+    if rpc
+        .accounts(&[config])
         .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .unwrap_or(300);
-    // Optional bound for supervised runs. Unset means run forever.
-    let max_cycles = env::var("KEEPER_MAX_CYCLES")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok());
+        .and_then(|accounts| accounts.into_iter().next().flatten())
+        .is_none()
+    {
+        return Err("registry config is not initialized on devnet; run scripts/initialize_depth_registry.ts".into());
+    }
+    let interval = env_u64("KEEPER_INTERVAL_SECONDS").unwrap_or(300);
+    let max_cycles = env_u64("KEEPER_MAX_CYCLES");
+    let min_balance =
+        env_u64("KEEPER_MIN_BALANCE_LAMPORTS").unwrap_or(DEFAULT_MIN_BALANCE_LAMPORTS);
     let ingest_client = match ingest::client_from_env().await {
         Ok(client) => Some(client),
         Err(error) => {
@@ -80,48 +169,236 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(_) => eprintln!("keeper: ingest timed out"),
             }
         }
-        let updates = match tokio::time::timeout(DB_TIMEOUT, collect_updates(&db)).await {
-            Ok(Ok(updates)) => updates,
-            Ok(Err(error)) => {
-                eprintln!("keeper: cycle={cycle} reading snapshots failed: {error}");
-                Vec::new()
-            }
-            Err(_) => {
-                eprintln!("keeper: cycle={cycle} reading snapshots timed out");
-                Vec::new()
-            }
-        };
-        let (mut confirmed, mut failed) = (0_u32, 0_u32);
-        for update in updates {
-            let mint = update.mint.to_string();
-            let record = match submit_update(&rpc, payer.as_ref(), program_id, update) {
-                Ok((signature, slot)) => {
-                    confirmed += 1;
-                    sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, $2, $3, now(), 'confirmed', NULL)")
-                        .bind(mint.clone())
-                        .bind(signature)
-                        .bind(i64::try_from(slot).unwrap_or(i64::MAX))
-                }
-                Err(error) => {
-                    failed += 1;
-                    eprintln!("keeper: update for {mint} failed: {error}");
-                    sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error) VALUES ($1, '', 0, now(), 'failed', $2)")
-                        .bind(mint.clone())
-                        .bind(error.to_string())
-                }
-            };
-            match tokio::time::timeout(DB_TIMEOUT, record.execute(&db)).await {
-                Ok(Ok(_)) => {}
-                Ok(Err(error)) => eprintln!("keeper: recording {mint} failed: {error}"),
-                Err(_) => eprintln!("keeper: recording {mint} timed out"),
-            }
+        let report = run_cycle(&db, rpc.clone(), payer.clone(), program_id, min_balance).await;
+        println!(
+            "keeper: cycle={cycle} tracked={} planned={} skipped_unchanged={} transactions={} confirmed={} failed={} balance_sol={:.4} low_balance={} priority_fee={}{}",
+            report.tracked,
+            report.planned,
+            report.skipped_unchanged,
+            report.transactions,
+            report.confirmed,
+            report.failed,
+            report.balance_lamports as f64 / 1e9,
+            report.low_balance,
+            report.priority_fee,
+            report
+                .last_error
+                .as_deref()
+                .map(|error| format!(" error={error}"))
+                .unwrap_or_default()
+        );
+        if let Err(error) = record_status(&db, &payer.pubkey(), &report).await {
+            eprintln!("keeper: could not record status: {error}");
         }
-        println!("keeper: cycle={cycle} confirmed={confirmed} failed={failed}");
         if max_cycles.is_some_and(|limit| cycle >= limit) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_secs(interval)).await;
     }
+}
+
+fn env_u64(name: &str) -> Option<u64> {
+    env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+async fn run_cycle(
+    db: &PgPool,
+    rpc: Arc<DevnetRpc>,
+    payer: Arc<Keypair>,
+    program_id: Pubkey,
+    min_balance: u64,
+) -> CycleReport {
+    let mut report = CycleReport {
+        min_balance_lamports: min_balance,
+        ..CycleReport::default()
+    };
+    let updates = match tokio::time::timeout(DB_TIMEOUT, collect_updates(db)).await {
+        Ok(Ok(updates)) => updates,
+        Ok(Err(error)) => {
+            report.last_error = Some(format!("reading snapshots failed: {error}"));
+            return report;
+        }
+        Err(_) => {
+            report.last_error = Some("reading snapshots timed out".to_owned());
+            return report;
+        }
+    };
+    report.tracked = updates.len();
+    let blocking_rpc = rpc.clone();
+    let blocking_payer = payer.clone();
+    // The Solana client is blocking; keep it off the async workers.
+    let joined = tokio::task::spawn_blocking(move || {
+        plan_and_send(
+            blocking_rpc.as_ref(),
+            blocking_payer.as_ref(),
+            program_id,
+            &updates,
+            min_balance,
+        )
+    })
+    .await;
+    let (plan, outcomes) = match joined {
+        Ok(result) => result,
+        Err(_) => {
+            report.last_error = Some("keeper task panicked".to_owned());
+            return report;
+        }
+    };
+    report.balance_lamports = plan.balance_lamports;
+    report.low_balance = plan.low_balance;
+    report.planned = plan.planned;
+    report.skipped_unchanged = plan.skipped;
+    report.transactions = plan.batch_sizes.len();
+    report.priority_fee = plan.priority_fee;
+    report.last_error = plan.error;
+    let sizes: BTreeMap<String, usize> = plan
+        .batch_sizes
+        .iter()
+        .flat_map(|(mints, size)| mints.iter().map(move |mint| (mint.to_string(), *size)))
+        .collect();
+    for outcome in outcomes {
+        let mint = outcome.mint.to_string();
+        let batch_size = sizes.get(&mint).copied().unwrap_or(1) as i32;
+        let query = match &outcome.result {
+            Ok((signature, slot)) => {
+                report.confirmed += 1;
+                sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error, batch_size) VALUES ($1, $2, $3, now(), 'confirmed', NULL, $4)")
+                    .bind(mint.clone())
+                    .bind(signature.clone())
+                    .bind(i64::try_from(*slot).unwrap_or(i64::MAX))
+                    .bind(batch_size)
+            }
+            Err(error) => {
+                report.failed += 1;
+                sqlx::query("INSERT INTO registry_updates (mint, signature, slot, updated_at, status, error, batch_size) VALUES ($1, '', 0, now(), 'failed', $2, $3)")
+                    .bind(mint.clone())
+                    .bind(error.clone())
+                    .bind(batch_size)
+            }
+        };
+        match tokio::time::timeout(DB_TIMEOUT, query.execute(db)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => eprintln!("keeper: recording {mint} failed: {error}"),
+            Err(_) => eprintln!("keeper: recording {mint} timed out"),
+        }
+    }
+    report
+}
+
+#[derive(Debug, Default)]
+struct Plan {
+    balance_lamports: u64,
+    low_balance: bool,
+    planned: usize,
+    skipped: usize,
+    priority_fee: u64,
+    batch_sizes: Vec<(Vec<Pubkey>, usize)>,
+    error: Option<String>,
+}
+
+/// Decides what to write, checks the balance can pay for it, then packs and sends.
+fn plan_and_send<R: RegistryRpc>(
+    rpc: &R,
+    payer: &Keypair,
+    program_id: Pubkey,
+    updates: &[RegistryUpdate],
+    min_balance: u64,
+) -> (Plan, Vec<registry::Outcome>) {
+    let mut plan = Plan::default();
+    let mints: Vec<Pubkey> = updates.iter().map(|update| update.mint).collect();
+    let existing = match registry::read_existing(rpc, &program_id, &mints) {
+        Ok(existing) => existing,
+        Err(error) => {
+            plan.error = Some(format!("reading registry accounts failed: {error}"));
+            return (plan, Vec::new());
+        }
+    };
+    let now = chrono::Utc::now().timestamp();
+    let thresholds = Thresholds::default();
+    let mut due = Vec::new();
+    let mut new_accounts = 0_u64;
+    for (update, current) in updates.iter().zip(existing.iter()) {
+        if registry::needs_update(&update.values, current.as_ref(), now, &thresholds) {
+            new_accounts += u64::from(current.is_none());
+            due.push(*update);
+        } else {
+            plan.skipped += 1;
+        }
+    }
+    plan.planned = due.len();
+    plan.balance_lamports = rpc.balance(&payer.pubkey()).unwrap_or(0);
+    if due.is_empty() {
+        plan.low_balance = plan.balance_lamports < min_balance;
+        return (plan, Vec::new());
+    }
+    let batches = registry::pack(program_id, payer, &due);
+    let needed =
+        new_accounts * LAMPORTS_PER_NEW_ACCOUNT + batches.len() as u64 * LAMPORTS_PER_TRANSACTION;
+    if plan.balance_lamports < min_balance.saturating_add(needed) {
+        plan.low_balance = true;
+        plan.error = Some(format!(
+            "keeper balance {:.4} SOL is below the {:.4} SOL floor plus {:.4} SOL needed for this cycle; no updates sent",
+            plan.balance_lamports as f64 / 1e9,
+            min_balance as f64 / 1e9,
+            needed as f64 / 1e9
+        ));
+        return (plan, Vec::new());
+    }
+    let writable: Vec<Pubkey> = due
+        .iter()
+        .take(128)
+        .map(|update| registry::depth_address(&program_id, &update.mint))
+        .collect();
+    plan.priority_fee =
+        registry::choose_priority_fee(&rpc.recent_priority_fees(&writable).unwrap_or_default());
+    plan.batch_sizes = batches
+        .iter()
+        .map(|batch| {
+            (
+                batch.iter().map(|update| update.mint).collect(),
+                batch.len(),
+            )
+        })
+        .collect();
+    let outcomes = registry::submit(
+        rpc,
+        &registry::SendContext {
+            payer,
+            program_id,
+            unix: now,
+            priority_fee: plan.priority_fee,
+            policy: RetryPolicy::default(),
+            sleep: &std::thread::sleep,
+        },
+        &batches,
+    );
+    (plan, outcomes)
+}
+
+async fn record_status(
+    db: &PgPool,
+    authority: &Pubkey,
+    report: &CycleReport,
+) -> Result<(), sqlx::Error> {
+    let to_i32 = |value: usize| i32::try_from(value).unwrap_or(i32::MAX);
+    sqlx::query("INSERT INTO keeper_status (id, authority, balance_lamports, min_balance_lamports, low_balance, last_cycle_at, tracked, planned, skipped_unchanged, confirmed, failed, transactions, priority_fee_micro_lamports, last_error) VALUES (1, $1, $2, $3, $4, now(), $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (id) DO UPDATE SET authority = EXCLUDED.authority, balance_lamports = EXCLUDED.balance_lamports, min_balance_lamports = EXCLUDED.min_balance_lamports, low_balance = EXCLUDED.low_balance, last_cycle_at = EXCLUDED.last_cycle_at, tracked = EXCLUDED.tracked, planned = EXCLUDED.planned, skipped_unchanged = EXCLUDED.skipped_unchanged, confirmed = EXCLUDED.confirmed, failed = EXCLUDED.failed, transactions = EXCLUDED.transactions, priority_fee_micro_lamports = EXCLUDED.priority_fee_micro_lamports, last_error = EXCLUDED.last_error")
+        .bind(authority.to_string())
+        .bind(i64::try_from(report.balance_lamports).unwrap_or(i64::MAX))
+        .bind(i64::try_from(report.min_balance_lamports).unwrap_or(i64::MAX))
+        .bind(report.low_balance)
+        .bind(to_i32(report.tracked))
+        .bind(to_i32(report.planned))
+        .bind(to_i32(report.skipped_unchanged))
+        .bind(to_i32(report.confirmed))
+        .bind(to_i32(report.failed))
+        .bind(to_i32(report.transactions))
+        .bind(i64::try_from(report.priority_fee).unwrap_or(i64::MAX))
+        .bind(report.last_error.clone())
+        .execute(db)
+        .await
+        .map(|_| ())
 }
 
 /// One row of the latest snapshot batch for a mint.
@@ -132,7 +409,9 @@ struct SnapshotRow {
     volume_24h_usd: f64,
 }
 
-async fn collect_updates(db: &PgPool) -> Result<Vec<RegistryUpdate>, Box<dyn std::error::Error>> {
+async fn collect_updates(
+    db: &PgPool,
+) -> Result<Vec<RegistryUpdate>, Box<dyn std::error::Error + Send + Sync>> {
     // Every pool from each mint's most recent ingest batch, not one arbitrary pool.
     let rows = sqlx::query("SELECT p.mint, p.price_usd::text AS price_usd, p.reserve_usd::text AS reserve_usd, p.volume_24h_usd::text AS volume_24h_usd FROM pool_snapshots p JOIN (SELECT mint, max(captured_at) AS at FROM pool_snapshots GROUP BY mint) latest ON latest.mint = p.mint AND latest.at = p.captured_at ORDER BY p.mint")
         .fetch_all(db)
@@ -158,6 +437,7 @@ async fn collect_updates(db: &PgPool) -> Result<Vec<RegistryUpdate>, Box<dyn std
     Ok(build_updates(&rows))
 }
 
+/// Registry values for the deepest `MAX_MINTS_PER_CYCLE` tokens, deepest first.
 fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
     let mut by_mint: BTreeMap<&str, (Option<f64>, Vec<PoolSnapshot>)> = BTreeMap::new();
     for row in rows {
@@ -174,7 +454,7 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
             });
         }
     }
-    by_mint
+    let mut ranked: Vec<(f64, RegistryUpdate)> = by_mint
         .into_iter()
         .filter_map(|(mint, (spot, pools))| {
             let mint = Pubkey::from_str(mint).ok()?;
@@ -185,6 +465,7 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
             if pools.is_empty() || spot_price_micro_usd < 1.0 {
                 return None;
             }
+            let depth = pools.iter().map(|pool| pool.reserve_usd).sum::<f64>();
             let haircut_bps = SIZES.map(|size| {
                 let result = estimate(&ExitInput {
                     spot_price_usd: spot,
@@ -201,92 +482,27 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
                 flags: Default::default(),
             })
             .max_clean_exit_usd;
-            Some(RegistryUpdate {
-                mint,
-                spot_price_micro_usd: spot_price_micro_usd as u64,
-                haircut_bps,
-                max_clean_exit_usd: clean.round().max(0.0) as u64,
-                confidence: 50,
-                flags: 0,
-            })
+            Some((
+                depth,
+                PlannedUpdate {
+                    mint,
+                    values: DepthValues {
+                        spot_price_micro_usd: spot_price_micro_usd as u64,
+                        haircut_bps,
+                        max_clean_exit_usd: clean.round().max(0.0) as u64,
+                        confidence: 50,
+                        flags: 0,
+                    },
+                },
+            ))
         })
+        .collect();
+    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    ranked
+        .into_iter()
         .take(MAX_MINTS_PER_CYCLE)
+        .map(|(_, update)| update)
         .collect()
-}
-
-fn ensure_config(
-    rpc: &RpcClient,
-    payer: &Keypair,
-    program_id: Pubkey,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let (config, _) = Pubkey::find_program_address(&[b"config"], &program_id);
-    if rpc.get_account(&config).is_ok() {
-        return Ok(());
-    }
-    let data = instruction::InitializeConfig {}.data();
-    let accounts = accounts::InitializeConfig {
-        config,
-        authority: payer.pubkey(),
-        system_program: system_program::ID,
-    }
-    .to_account_metas(None);
-    let instruction = Instruction {
-        program_id,
-        accounts,
-        data,
-    };
-    let blockhash = rpc.get_latest_blockhash()?;
-    let transaction = Transaction::new_signed_with_payer(
-        &[instruction],
-        Some(&payer.pubkey()),
-        &[payer],
-        blockhash,
-    );
-    rpc.send_and_confirm_transaction(&transaction)?;
-    Ok(())
-}
-
-fn submit_update(
-    rpc: &RpcClient,
-    payer: &Keypair,
-    program_id: Pubkey,
-    update: RegistryUpdate,
-) -> Result<(String, u64), Box<dyn std::error::Error>> {
-    let (config, _) = Pubkey::find_program_address(&[b"config"], &program_id);
-    let (token_depth, _) =
-        Pubkey::find_program_address(&[b"depth", update.mint.as_ref()], &program_id);
-    let args = UpsertDepthArgs {
-        updated_slot: rpc.get_slot()?,
-        updated_unix: chrono::Utc::now().timestamp(),
-        spot_price_micro_usd: update.spot_price_micro_usd,
-        haircut_bps: update.haircut_bps,
-        max_clean_exit_usd: update.max_clean_exit_usd,
-        confidence: update.confidence,
-        flags: update.flags,
-    };
-    let data = instruction::UpsertDepth { args }.data();
-    let accounts = accounts::UpsertDepth {
-        config,
-        authority: payer.pubkey(),
-        token_depth,
-        mint: update.mint,
-        system_program: system_program::ID,
-    }
-    .to_account_metas(None);
-    let instruction = Instruction {
-        program_id,
-        accounts,
-        data,
-    };
-    let blockhash = rpc.get_latest_blockhash()?;
-    let transaction = Transaction::new_signed_with_payer(
-        &[instruction],
-        Some(&payer.pubkey()),
-        &[payer],
-        blockhash,
-    );
-    let signature = rpc.send_and_confirm_transaction(&transaction)?;
-    Ok((signature.to_string(), args.updated_slot))
 }
 
 #[cfg(test)]
@@ -306,6 +522,15 @@ mod tests {
     }
 
     #[test]
+    fn deepest_tokens_come_first() {
+        let updates = build_updates(&[
+            row(MINT_A, Some(0.01), 10_000.0),
+            row(MINT_B, Some(0.01), 900_000.0),
+        ]);
+        assert_eq!(updates[0].mint.to_string(), MINT_B);
+    }
+
+    #[test]
     fn every_pool_in_the_batch_adds_depth() {
         let one = build_updates(&[row(MINT_A, Some(0.01), 50_000.0)]);
         let three = build_updates(&[
@@ -315,17 +540,17 @@ mod tests {
         ]);
         assert_eq!(one.len(), 1);
         assert_eq!(three.len(), 1);
-        assert!(three[0].haircut_bps[3] < one[0].haircut_bps[3]);
-        assert!(three[0].max_clean_exit_usd >= one[0].max_clean_exit_usd);
+        assert!(three[0].values.haircut_bps[3] < one[0].values.haircut_bps[3]);
+        assert!(three[0].values.max_clean_exit_usd >= one[0].values.max_clean_exit_usd);
     }
 
     #[test]
     fn curves_are_nondecreasing_and_bounded() {
         let updates = build_updates(&[row(MINT_A, Some(0.0067), 30_000.0)]);
-        let curve = updates[0].haircut_bps;
+        let curve = updates[0].values.haircut_bps;
         assert!(curve.windows(2).all(|pair| pair[1] >= pair[0]));
         assert!(curve.iter().all(|value| *value <= 10_000));
-        assert_eq!(updates[0].spot_price_micro_usd, 6_700);
+        assert_eq!(updates[0].values.spot_price_micro_usd, 6_700);
     }
 
     #[test]
@@ -342,7 +567,9 @@ mod tests {
     fn prices_below_one_micro_usd_are_skipped_not_rounded_up() {
         assert!(build_updates(&[row(MINT_A, Some(0.000_000_01), 50_000.0)]).is_empty());
         assert_eq!(
-            build_updates(&[row(MINT_A, Some(0.000_003), 50_000.0)])[0].spot_price_micro_usd,
+            build_updates(&[row(MINT_A, Some(0.000_003), 50_000.0)])[0]
+                .values
+                .spot_price_micro_usd,
             3
         );
     }
