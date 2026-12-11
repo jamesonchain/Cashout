@@ -2,7 +2,7 @@
 
 import type { gsap } from "gsap";
 import { FormEvent, MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getApi, WalletData } from "@/app/components/api";
+import { ApiError, getApi, WalletData } from "@/app/components/api";
 import { isSolanaAddress, shortAddress } from "@/lib/address";
 import { money } from "@/lib/format";
 import { meltSteps, odometer, WalletSummary } from "@/lib/melt";
@@ -25,7 +25,7 @@ function sourceText(source: DemoData["source"], address: string): string {
 export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressRef: MutableRefObject<number>; reduced: boolean }) {
   const [shown, setShown] = useState<Shown>({ wallet: demo.wallet, source: demo.source });
   const [address, setAddress] = useState("");
-  const [formState, setFormState] = useState<"idle" | "invalid" | "loading" | "error" | "empty">("idle");
+  const [formState, setFormState] = useState<"idle" | "invalid" | "loading" | "error" | "rate-limited" | "empty">("idle");
   const steps = useMemo(() => meltSteps(shown.wallet), [shown.wallet]);
   const scene = useRef<HTMLElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -129,8 +129,8 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     let wallet: WalletData;
     try {
       wallet = await getApi<WalletData>(`/v1/wallet/${encodeURIComponent(value)}`);
-    } catch {
-      setFormState("error");
+    } catch (error) {
+      setFormState(error instanceof ApiError && error.status === 429 ? "rate-limited" : "error");
       return;
     }
     if (wallet.paper_total_usd <= 0) { setFormState("empty"); return; }
@@ -205,7 +205,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
               <button type="submit" disabled={formState === "loading"}>{formState === "loading" ? "Reading" : "Cash out"}</button>
             </div>
             <p id="melt-form-status" className="melt-form-status" aria-live="polite">
-              {formState === "invalid" ? "That is not a Solana address." : formState === "error" ? "The API did not answer. Try again." : formState === "empty" ? "That wallet holds nothing we can price." : ""}
+              {formState === "invalid" ? "That is not a Solana address." : formState === "error" ? "The API did not answer. Try again." : formState === "rate-limited" ? "The API is busy. Try again in a minute." : formState === "empty" ? "That wallet holds nothing we can price." : ""}
             </p>
           </form>
         </aside>

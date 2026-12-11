@@ -1,4 +1,5 @@
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8080").replace(/\/$/, "");
+const API_TIMEOUT_MS = 8_000;
 /**
  * Server side requests may use a private address (for example http://api:8080 inside Docker).
  * API_INTERNAL_URL is not NEXT_PUBLIC, so it never reaches the browser bundle.
@@ -24,9 +25,23 @@ export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_
 
 export type DiscoveryToken = { mint: string; symbol: string; name: string };
 
+export class ApiError extends Error {
+  constructor(public readonly status: number, public readonly code: string | null, message: string) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+function timeoutInit(init?: RequestInit): RequestInit {
+  return { ...init, signal: init?.signal ?? AbortSignal.timeout(API_TIMEOUT_MS) };
+}
+
 export async function getApi<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_URL}${path}`, init);
-  if (!response.ok) throw new Error("The data service did not return a result.");
+  const response = await fetch(`${API_URL}${path}`, timeoutInit(init));
+  if (!response.ok) {
+    const body = (await response.json().catch(() => ({}))) as { code?: string };
+    throw new ApiError(response.status, body.code ?? null, response.status === 429 ? "The API is busy. Try again in a minute." : "The data service did not return a result.");
+  }
   return response.json() as Promise<T>;
 }
 
@@ -37,7 +52,8 @@ export function serverApiUrl(): string {
 
 export async function getApiOrNull<T>(path: string, revalidateSeconds = 0): Promise<T | null> {
   try {
-    const response = await fetch(`${SERVER_API_URL}${path}`, revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" });
+    const options = revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" as const };
+    const response = await fetch(`${SERVER_API_URL}${path}`, { ...options, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
     return response.ok ? ((await response.json()) as T) : null;
   } catch {
     return null;

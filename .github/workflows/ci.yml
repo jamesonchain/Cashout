@@ -13,6 +13,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm --filter @cashout/web e2e
   rust:
     runs-on: ubuntu-latest
     steps:
