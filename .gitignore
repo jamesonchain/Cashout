@@ -11,6 +11,7 @@ target/
 !.env.example
 *.log
 coverage/
+docs/clips/
 test-results/
 test-ledger/
 .DS_Store
