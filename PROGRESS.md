@@ -361,3 +361,7 @@ Verification: production HTML and asset routes returned the expected metadata, f
 Substep E done: added `scripts/capture-clips.ts`. It records the Melt, wallet payslip, token slider drag and accuracy page in Playwright videos at 1920 by 1080 and 1080 by 1350, writing eight WebM files to ignored `docs/clips`. The script accepts `CASHOUT_APP_URL` for a running app and uses the known public wallet and token used by the acceptance checks.
 
 Verification: `pnpm dlx tsx --check scripts/capture-clips.ts`, web lint, typecheck, production build and `git diff --check` passed. Capture execution was not run here because the local API was unavailable, so wallet and token recordings would have shown unavailable states.
+
+Keeper secret loading follow-up: `services/worker` accepts the JSON byte array in `KEEPER_KEYPAIR_JSON` and prefers it over `KEEPER_KEYPAIR_PATH`; an absent or empty secret falls back to the file path. Invalid key material and file-read failures return source-only errors without including key bytes. Deployment docs use shell file substitution so the local keypair contents are not echoed.
+
+Verification: worker tests, clippy, formatting and gitleaks passed; no keypair file or secret value was read or printed.

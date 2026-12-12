@@ -49,11 +49,11 @@ fly secrets set -a cashout-worker \
   REGISTRY_RPC_URL=<value> \
   DATABASE_URL=<value> \
   REDIS_URL=<value>
-fly secrets set -a cashout-worker KEEPER_KEYPAIR_JSON="$(cat <path to the keeper keypair json>)"
+fly secrets set -a cashout-worker KEEPER_KEYPAIR_JSON="$(<path/to/keeper-keypair.json)"
 fly deploy --config fly.worker.toml
 ```
 
-`KEEPER_KEYPAIR_JSON` holds the keypair's JSON byte array, so no key file is baked into the image. The `$(cat ...)` form reads it from your disk without echoing it. Use the devnet keeper wallet only, never a wallet that holds mainnet funds.
+`KEEPER_KEYPAIR_JSON` holds the keypair's JSON byte array, so no key file is baked into the image. The `$(<path/to/keeper-keypair.json)` form reads it from your disk without echoing it. Use the devnet keeper wallet only, never a wallet that holds mainnet funds. If the secret is absent or empty, the worker falls back to `KEEPER_KEYPAIR_PATH`.
 
 Non secret settings live in `fly.worker.toml`: a five minute interval, a 0.05 SOL balance floor and the top 100 tokens. The worker serves `GET /healthz` on port 8081 for Fly's check. It returns 503 when three keeper cycles in a row have not finished, and Fly then restarts the machine. When the keeper balance falls below the floor, the worker stops sending and the API `/healthz` reports `low_balance`.
 
