@@ -7,7 +7,7 @@ import { AccuracyView } from "./accuracy-view";
 // API never bakes in an error page.
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." };
+export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses.", openGraph: { title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." }, twitter: { card: "summary_large_image", title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." } };
 
 export default async function AccuracyPage() {
   const data = await getApiOrNull<AccuracyData>("/v1/accuracy", 60);
