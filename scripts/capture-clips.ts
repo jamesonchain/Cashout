@@ -1,10 +1,15 @@
-import { chromium, type Page } from "@playwright/test";
+import { createRequire } from "node:module";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { Page } from "@playwright/test";
 
-const app = process.env.CASHOUT_APP_URL ?? "http://127.0.0.1:3100";
+const require = createRequire(import.meta.url);
+const { chromium } = require(resolve(process.cwd(), "apps/web/node_modules/@playwright/test")) as typeof import("@playwright/test");
+
+const app = process.env.NEXT_PUBLIC_SITE_URL;
+const api = process.env.NEXT_PUBLIC_API_URL;
 const output = resolve(process.cwd(), "docs/clips");
-const wallet = "8CxUEpkDR1orYnk71te4yZDaTXAHi9cxoBC2D8Lwsi8L";
+const wallet = process.env.DEMO_WALLET;
 const mint = "6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump";
 const sizes = [
   { name: "1920x1080", width: 1920, height: 1080 },
@@ -12,6 +17,8 @@ const sizes = [
 ] as const;
 
 type Clip = { name: string; path: string; prepare: (page: Page) => Promise<void> };
+
+if (!app || !api || !wallet) throw new Error("Set NEXT_PUBLIC_SITE_URL, NEXT_PUBLIC_API_URL, and DEMO_WALLET before capturing clips.");
 
 const clips: Clip[] = [
   { name: "melt", path: "/", prepare: async (page) => { await page.locator("section.melt").waitFor(); await page.waitForTimeout(1500); await page.mouse.wheel(0, await page.evaluate(() => window.innerHeight * 2.2)); await page.waitForTimeout(3500); } },
@@ -35,5 +42,11 @@ async function capture(clip: Clip, size: (typeof sizes)[number]) {
   console.log(`${clip.name}-${size.name}.webm`);
 }
 
-await mkdir(output, { recursive: true });
-for (const size of sizes) for (const clip of clips) await capture(clip, size);
+async function main() {
+  await mkdir(output, { recursive: true });
+  const health = await fetch(`${api.replace(/\/$/, "")}/healthz`);
+  if (!health.ok) throw new Error("The configured API health check did not pass.");
+  for (const size of sizes) for (const clip of clips) await capture(clip, size);
+}
+
+void main();
