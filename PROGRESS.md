@@ -357,3 +357,7 @@ Verification: CI smoke suite passed with 5 tests. Web lint, typecheck, 30 Vitest
 Substep D done: checked visible copy for forbidden dash characters and confirmed none remain in the app source. Added explicit home, accuracy, registry and API docs metadata, while wallet and token metadata already point at their dynamic share images. Production route checks confirmed titles and descriptions, favicon PNG delivery, robots, sitemap entries and share image metadata. The shared shell supplies CoinGecko attribution and the estimates note on every page, with data pages retaining their page level source note.
 
 Verification: production HTML and asset routes returned the expected metadata, favicon, robots and sitemap responses. Web lint, typecheck, build and `git diff --check` passed.
+
+Substep E done: added `scripts/capture-clips.ts`. It records the Melt, wallet payslip, token slider drag and accuracy page in Playwright videos at 1920 by 1080 and 1080 by 1350, writing eight WebM files to ignored `docs/clips`. The script accepts `CASHOUT_APP_URL` for a running app and uses the known public wallet and token used by the acceptance checks.
+
+Verification: `pnpm dlx tsx --check scripts/capture-clips.ts`, web lint, typecheck, production build and `git diff --check` passed. Capture execution was not run here because the local API was unavailable, so wallet and token recordings would have shown unavailable states.
