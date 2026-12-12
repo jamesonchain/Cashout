@@ -201,7 +201,9 @@ pub async fn run(
 /// The keeper keypair from `KEEPER_KEYPAIR_JSON` (a secret holding the JSON byte array, for
 /// hosts like Fly.io) or from the file at `KEEPER_KEYPAIR_PATH`. Errors never include key bytes.
 fn load_keypair() -> Result<Keypair, Box<dyn std::error::Error>> {
-    if let Ok(json) = env::var("KEEPER_KEYPAIR_JSON") {
+    if let Ok(json) = env::var("KEEPER_KEYPAIR_JSON")
+        && !json.trim().is_empty()
+    {
         return parse_keypair_json(&json)
             .ok_or_else(|| "KEEPER_KEYPAIR_JSON is not a 64 byte keypair array".into());
     }
