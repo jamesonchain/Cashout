@@ -353,3 +353,7 @@ Verification: focused axe, keyboard and mobile checks passed, 13 tests. Web lint
 Substep C done: API browser requests now have an eight second timeout and a typed rate limit error. Wallet lookup shows a plain retry message for 429 responses. Playwright now starts a local fixture API in CI, and smoke coverage pastes a wallet and sees the payslip, opens a token and drags the slider, opens accuracy, and keeps the existing landing and developers checks. Error boundaries and empty states remain explicit and do not invent values.
 
 Verification: CI smoke suite passed with 5 tests. Web lint, typecheck, 30 Vitest tests and production build passed. `gitleaks git` scanned 60 commits with no leaks. The browser bundle scan found zero server only variable names or CoinGecko headers in `.next/static`.
+
+Substep D done: checked visible copy for forbidden dash characters and confirmed none remain in the app source. Added explicit home, accuracy, registry and API docs metadata, while wallet and token metadata already point at their dynamic share images. Production route checks confirmed titles and descriptions, favicon PNG delivery, robots, sitemap entries and share image metadata. The shared shell supplies CoinGecko attribution and the estimates note on every page, with data pages retaining their page level source note.
+
+Verification: production HTML and asset routes returned the expected metadata, favicon, robots and sitemap responses. Web lint, typecheck, build and `git diff --check` passed.
