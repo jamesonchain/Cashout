@@ -31,43 +31,43 @@ importers:
     dependencies:
       '@react-three/fiber':
         specifier: ^9.8.2
-        version: 9.8.2(@types/react@19.1.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(three@0.187.0)
+        version: 9.8.2(@types/react@19.1.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)(three@0.187.0)
       '@visx/axis':
         specifier: ^4.0.0
-        version: 4.0.0(@types/react@19.1.2)(react@19.1.1)
+        version: 4.0.0(@types/react@19.1.2)(react@19.1.10)
       '@visx/curve':
         specifier: ^4.0.0
         version: 4.0.0
       '@visx/event':
         specifier: ^4.0.0
-        version: 4.0.0(@types/react@19.1.2)(react@19.1.1)
+        version: 4.0.0(@types/react@19.1.2)(react@19.1.10)
       '@visx/group':
         specifier: ^4.0.0
-        version: 4.0.0(@types/react@19.1.2)(react@19.1.1)
+        version: 4.0.0(@types/react@19.1.2)(react@19.1.10)
       '@visx/scale':
         specifier: ^4.0.0
         version: 4.0.0
       '@visx/shape':
         specifier: ^4.0.0
-        version: 4.0.0(@types/react@19.1.2)(react@19.1.1)
+        version: 4.0.0(@types/react@19.1.2)(react@19.1.10)
       geist:
         specifier: ^1.9.2
-        version: 1.9.2(next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1))
+        version: 1.9.2(next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10))
       gsap:
         specifier: ^3.15.1
         version: 3.15.1
       motion:
         specifier: ^15.0.1
-        version: 15.0.1(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        version: 15.0.1(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
       next:
         specifier: 15.5.29
-        version: 15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+        version: 15.5.29(@playwright/test@1.65.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
       react:
-        specifier: 19.1.1
-        version: 19.1.1
+        specifier: 19.1.10
+        version: 19.1.10
       react-dom:
-        specifier: 19.1.1
-        version: 19.1.1(react@19.1.1)
+        specifier: 19.1.10
+        version: 19.1.10(react@19.1.10)
       three:
         specifier: ^0.187.0
         version: 0.187.0
@@ -2486,10 +2486,10 @@ packages:
   randombytes@2.1.0:
     resolution: {integrity: sha512-vYl3iOX+4CKUWuxGi9Ukhie6fsqXqS9FE2Zaic4tNFD2N2QQaXOMFbuKK4QmDHC0JO6B1Zp41J0LpT0oR68amQ==}
 
-  react-dom@19.1.1:
-    resolution: {integrity: sha512-Dlq/5LAZgF0Gaz6yiqZCf6VCcZs1ghAJyrsu84Q/GT0gV+mCxbfmKNoGRKBYMJ8IEdGPqu49YWXD02GCknEDkw==}
+  react-dom@19.1.10:
+    resolution: {integrity: sha512-EDzJj/XjpSk+4biljInEj7y4f1qb+Hnl3kYvSqArStcAAgTHAj9pJM03Hi69JJZmVsyN/de2hOAouPxLMYEDbA==}
     peerDependencies:
-      react: ^19.1.1
+      react: ^19.1.10
 
   react-is@16.13.1:
     resolution: {integrity: sha512-24e6ynE2H+OKt4kqsOvNd8kBpV65zoxbA4BVsEOB3ARVWQki/DHzaUoC5KuON/BiccDaCCTZBuOcfZs70kR8bQ==}
@@ -2503,8 +2503,8 @@ packages:
       react-dom:
         optional: true
 
-  react@19.1.1:
-    resolution: {integrity: sha512-w8nqGImo45dmMIfljjMwOGtbmC/mk4CMYhWIicdSflH91J9TyCyczcPFXJzrZ/ZXcgGRFeP6BU0BEJTw6tZdfQ==}
+  react@19.1.10:
+    resolution: {integrity: sha512-xLes4RnWjC02mmkdHO2GPNjO0le6RMBPLYWKMaMf4jUIMFjTqrYBobxWAh8rU0pjfefJ6OLdef9zbYj+7iXH9Q==}
     engines: {node: '>=0.10.0'}
 
   readdirp@4.1.2:
@@ -3432,22 +3432,22 @@ snapshots:
     dependencies:
       playwright: 1.65.2
 
-  '@react-three/fiber@9.8.2(@types/react@19.1.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)(three@0.187.0)':
+  '@react-three/fiber@9.8.2(@types/react@19.1.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)(three@0.187.0)':
     dependencies:
       '@babel/runtime': 7.29.17
       '@types/webxr': 0.5.24
       base64-js: 1.5.1
       buffer: 6.0.3
-      its-fine: 2.1.1(@types/react@19.1.2)(react@19.1.1)
-      react: 19.1.1
-      react-use-measure: 2.1.7(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+      its-fine: 2.1.1(@types/react@19.1.2)(react@19.1.10)
+      react: 19.1.10
+      react-use-measure: 2.1.7(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
       scheduler: 0.28.0
-      suspend-react: 0.1.3(react@19.1.1)
+      suspend-react: 0.1.3(react@19.1.10)
       three: 0.187.0
-      use-sync-external-store: 1.7.0(react@19.1.1)
-      zustand: 5.1.0(@types/react@19.1.2)(react@19.1.1)(use-sync-external-store@1.7.0(react@19.1.1))
+      use-sync-external-store: 1.7.0(react@19.1.10)
+      zustand: 5.1.0(@types/react@19.1.2)(react@19.1.10)(use-sync-external-store@1.7.0(react@19.1.10))
     optionalDependencies:
-      react-dom: 19.1.1(react@19.1.1)
+      react-dom: 19.1.10(react@19.1.10)
     transitivePeerDependencies:
       - '@types/react'
       - immer
@@ -3849,15 +3849,15 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.13.0':
     optional: true
 
-  '@visx/axis@4.0.0(@types/react@19.1.2)(react@19.1.1)':
+  '@visx/axis@4.0.0(@types/react@19.1.2)(react@19.1.10)':
     dependencies:
-      '@visx/group': 4.0.0(@types/react@19.1.2)(react@19.1.1)
+      '@visx/group': 4.0.0(@types/react@19.1.2)(react@19.1.10)
       '@visx/point': 4.0.0
       '@visx/scale': 4.0.0
-      '@visx/shape': 4.0.0(@types/react@19.1.2)(react@19.1.1)
-      '@visx/text': 4.0.0(@types/react@19.1.2)(react@19.1.1)
+      '@visx/shape': 4.0.0(@types/react@19.1.2)(react@19.1.10)
+      '@visx/text': 4.0.0(@types/react@19.1.2)(react@19.1.10)
       classnames: 2.5.1
-      react: 19.1.1
+      react: 19.1.10
     optionalDependencies:
       '@types/react': 19.1.2
 
@@ -3865,17 +3865,17 @@ snapshots:
     dependencies:
       '@visx/vendor': 4.0.0
 
-  '@visx/event@4.0.0(@types/react@19.1.2)(react@19.1.1)':
+  '@visx/event@4.0.0(@types/react@19.1.2)(react@19.1.10)':
     dependencies:
       '@visx/point': 4.0.0
-      react: 19.1.1
+      react: 19.1.10
     optionalDependencies:
       '@types/react': 19.1.2
 
-  '@visx/group@4.0.0(@types/react@19.1.2)(react@19.1.1)':
+  '@visx/group@4.0.0(@types/react@19.1.2)(react@19.1.10)':
     dependencies:
       classnames: 2.5.1
-      react: 19.1.1
+      react: 19.1.10
     optionalDependencies:
       '@types/react': 19.1.2
 
@@ -3885,21 +3885,21 @@ snapshots:
     dependencies:
       '@visx/vendor': 4.0.0
 
-  '@visx/shape@4.0.0(@types/react@19.1.2)(react@19.1.1)':
+  '@visx/shape@4.0.0(@types/react@19.1.2)(react@19.1.10)':
     dependencies:
       '@visx/curve': 4.0.0
-      '@visx/group': 4.0.0(@types/react@19.1.2)(react@19.1.1)
+      '@visx/group': 4.0.0(@types/react@19.1.2)(react@19.1.10)
       '@visx/scale': 4.0.0
       '@visx/vendor': 4.0.0
       classnames: 2.5.1
-      react: 19.1.1
+      react: 19.1.10
     optionalDependencies:
       '@types/react': 19.1.2
 
-  '@visx/text@4.0.0(@types/react@19.1.2)(react@19.1.1)':
+  '@visx/text@4.0.0(@types/react@19.1.2)(react@19.1.10)':
     dependencies:
       classnames: 2.5.1
-      react: 19.1.1
+      react: 19.1.10
       reduce-css-calc: 1.3.0
     optionalDependencies:
       '@types/react': 19.1.2
@@ -4770,13 +4770,13 @@ snapshots:
       cross-spawn: 7.1.2
       signal-exit: 4.1.0
 
-  framer-motion@15.0.1(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  framer-motion@15.0.1(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
     dependencies:
       motion-dom: 15.0.1
       motion-utils: 15.0.0
     optionalDependencies:
-      react: 19.1.1
-      react-dom: 19.1.1(react@19.1.1)
+      react: 19.1.10
+      react-dom: 19.1.10(react@19.1.10)
 
   fsevents@2.3.3:
     optional: true
@@ -4797,9 +4797,9 @@ snapshots:
 
   functions-have-names@1.2.3: {}
 
-  geist@1.9.2(next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)):
+  geist@1.9.2(next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)):
     dependencies:
-      next: 15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+      next: 15.5.29(@playwright/test@1.65.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
 
   generator-function@2.0.1: {}
 
@@ -5051,10 +5051,10 @@ snapshots:
       has-symbols: 1.1.0
       set-function-name: 2.0.2
 
-  its-fine@2.1.1(@types/react@19.1.2)(react@19.1.1):
+  its-fine@2.1.1(@types/react@19.1.2)(react@19.1.10):
     dependencies:
       '@types/react-reconciler': 0.28.9(@types/react@19.1.2)
-      react: 19.1.1
+      react: 19.1.10
     transitivePeerDependencies:
       - '@types/react'
 
@@ -5207,12 +5207,12 @@ snapshots:
 
   motion-utils@15.0.0: {}
 
-  motion@15.0.1(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  motion@15.0.1(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
     dependencies:
-      framer-motion: 15.0.1(react-dom@19.1.1(react@19.1.1))(react@19.1.1)
+      framer-motion: 15.0.1(react-dom@19.1.10(react@19.1.10))(react@19.1.10)
     optionalDependencies:
-      react: 19.1.1
-      react-dom: 19.1.1(react@19.1.1)
+      react: 19.1.10
+      react-dom: 19.1.10(react@19.1.10)
 
   ms@2.1.3: {}
 
@@ -5222,15 +5222,15 @@ snapshots:
 
   natural-compare@1.4.0: {}
 
-  next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  next@15.5.29(@playwright/test@1.65.2)(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
     dependencies:
       '@next/env': 15.5.29
       '@swc/helpers': 0.5.15
       caniuse-lite: 1.0.30001829
       postcss: 8.4.31
-      react: 19.1.1
-      react-dom: 19.1.1(react@19.1.1)
-      styled-jsx: 5.1.6(react@19.1.1)
+      react: 19.1.10
+      react-dom: 19.1.10(react@19.1.10)
+      styled-jsx: 5.1.6(react@19.1.10)
     optionalDependencies:
       '@next/swc-darwin-arm64': 15.5.29
       '@next/swc-darwin-x64': 15.5.29
@@ -5393,20 +5393,20 @@ snapshots:
     dependencies:
       safe-buffer: 5.2.1
 
-  react-dom@19.1.1(react@19.1.1):
+  react-dom@19.1.10(react@19.1.10):
     dependencies:
-      react: 19.1.1
+      react: 19.1.10
       scheduler: 0.26.0
 
   react-is@16.13.1: {}
 
-  react-use-measure@2.1.7(react-dom@19.1.1(react@19.1.1))(react@19.1.1):
+  react-use-measure@2.1.7(react-dom@19.1.10(react@19.1.10))(react@19.1.10):
     dependencies:
-      react: 19.1.1
+      react: 19.1.10
     optionalDependencies:
-      react-dom: 19.1.1(react@19.1.1)
+      react-dom: 19.1.10(react@19.1.10)
 
-  react@19.1.1: {}
+  react@19.1.10: {}
 
   readdirp@4.1.2: {}
 
@@ -5727,10 +5727,10 @@ snapshots:
 
   strip-json-comments@3.1.1: {}
 
-  styled-jsx@5.1.6(react@19.1.1):
+  styled-jsx@5.1.6(react@19.1.10):
     dependencies:
       client-only: 0.0.1
-      react: 19.1.1
+      react: 19.1.10
 
   superstruct@0.15.5: {}
 
@@ -5746,9 +5746,9 @@ snapshots:
 
   supports-preserve-symlinks-flag@1.0.0: {}
 
-  suspend-react@0.1.3(react@19.1.1):
+  suspend-react@0.1.3(react@19.1.10):
     dependencies:
-      react: 19.1.1
+      react: 19.1.10
 
   text-encoding-utf-8@1.0.2: {}
 
@@ -5890,9 +5890,9 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  use-sync-external-store@1.7.0(react@19.1.1):
+  use-sync-external-store@1.7.0(react@19.1.10):
     dependencies:
-      react: 19.1.1
+      react: 19.1.10
 
   utf-8-validate@6.1.0:
     dependencies:
@@ -6087,8 +6087,8 @@ snapshots:
 
   yocto-queue@0.1.0: {}
 
-  zustand@5.1.0(@types/react@19.1.2)(react@19.1.1)(use-sync-external-store@1.7.0(react@19.1.1)):
+  zustand@5.1.0(@types/react@19.1.2)(react@19.1.10)(use-sync-external-store@1.7.0(react@19.1.10)):
     optionalDependencies:
       '@types/react': 19.1.2
-      react: 19.1.1
-      use-sync-external-store: 1.7.0(react@19.1.1)
+      react: 19.1.10
+      use-sync-external-store: 1.7.0(react@19.1.10)
