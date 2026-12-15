@@ -1,0 +1,14 @@
+# Railway config for the Cashout API.
+# In the Railway service settings keep Root Directory empty (the repository root, because the
+# Dockerfile copies the whole workspace) and set Config File Path to /services/api/railway.toml.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "deploy/Dockerfile.api"
+watchPatterns = ["services/api/**", "crates/**", "programs/depth_registry/**", "migrations/**", "Cargo.toml", "Cargo.lock", "deploy/Dockerfile.api"]
+
+[deploy]
+startCommand = "/usr/local/bin/cashout-api"
+healthcheckPath = "/health"
+healthcheckTimeout = 120
+restartPolicyType = "ON_FAILURE"
+restartPolicyMaxRetries = 10
