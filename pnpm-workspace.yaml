@@ -13,3 +13,5 @@ overrides:
   postcss: ^8.5.23
   # Security: GHSA-5c6j-r48x-rmvq (RCE) and later fixes, through ts-mocha and mocha.
   serialize-javascript: ^7.1.5
+  # Security: toml-node prototype pollution and DoS advisories, through @coral-xyz/anchor.
+  toml: ^5.0.1
