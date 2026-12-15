@@ -2,7 +2,7 @@
 
 A payslip for a Solana bag. Paper value minus price impact, pool fees and stuck value equals what you can actually take home.
 
-Built for the Long Tail Solana hackathon, Analytics, Data and Media track.
+Built for Long Tail, a CoinGecko API x Superteam hackathon, in the Analytics, Data and Media track. Cashout is an independent entry; CoinGecko and Superteam do not endorse it.
 
 ## Live demo
 
