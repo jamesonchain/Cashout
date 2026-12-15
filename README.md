@@ -150,7 +150,7 @@ Deploy: API and worker on Railway with `services/api/railway.toml` and `services
 
 ## Built during the hackathon
 
-The first commit in this repository is dated 4 Dec 2026, and all 94 commits are from 4 Dec to 15 Dec 2026. No work predates 1 Dec 2026. Grouped by area:
+The first commit in this repository is dated 4 Dec 2026, and every commit is from 4 Dec to 15 Dec 2026. No work predates 1 Dec 2026. Grouped by area:
 
 * **Data layer:** typed CoinGecko client with Redis caching, request coalescing, retries and a rate limiter; Postgres schema and migrations; pool snapshot ingest.
 * **Exit engine:** constant product depth model with 200 slice routing, the three deductions, stuck value and clean exit limits, a 64 point exit curve, slow exit estimate, confidence and risk flags, with property tests.
