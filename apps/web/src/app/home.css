@@ -109,4 +109,6 @@
   .reg-grid{grid-template-columns:repeat(auto-fill,minmax(72px,1fr))}
   .mini-numbers .num{font-size:16px}
 }
-.story-placeholder{min-height:100vh}
+.story-placeholder{min-height:120px}
+.home .discovery{padding:96px 0}
+@media(max-width:760px){.home .discovery{padding:64px 0}}
