@@ -1,102 +1,149 @@
 # Cashout
 
-Your bag's payslip. What it says it is worth, minus what the market will actually pay.
+A payslip for a Solana bag. Paper value minus price impact, pool fees and stuck value equals what you can actually take home.
 
-Cashout is an analytics product for long tail Solana liquidity. It turns paper value into an estimate of take home value using indexed pool depth, pool fees, price impact, and stuck value. Risk flags sit beside the number and are never deducted.
+Live app: **LIVE_LINK_HERE**
+Demo video: **VIDEO_LINK_HERE**
 
-Estimates only. Not financial advice.
+Built for the Long Tail Solana hackathon (CoinGecko API x Superteam), Analytics, Data and Media track.
 
-Data by [CoinGecko API](https://www.coingecko.com/en/api). Solana supplies wallet balances and the on chain depth registry. Jupiter supplies the live quotes used by the accuracy job.
+## The problem
 
-## One minute tour
+A wallet shows every token at its last trade price. For long tail tokens that number is fiction. Sell a real position and the pool moves against you, every pool takes a fee, and past a point there is no buyer at a fair price at all. People find out after they click sell.
 
-- Paste a Solana wallet on the landing page to see a paper payslip.
-- Open a token page and move the exit size slider.
-- Open the accuracy page to see median and P90 error from real Jupiter comparisons.
-- Read the public API at `/docs`.
-- Read registry accounts at `/registry`.
+## How it works
 
-The API never invents a balance or price. Dust below one dollar is counted and omitted. Unpriced tokens are returned explicitly with zero paper value. SOL, USDC, and USDT use the product's zero haircut display rule.
+1. **Read the bag.** The API reads a wallet's holdings through Helius DAS (or standard Solana RPC) and prices them with CoinGecko.
+2. **Read the market.** For each token it pulls every indexed pool from CoinGecko: reserves, 24 hour volume, dex and age.
+3. **Simulate the exit.** A Rust engine routes the sale across those pools in 200 slices, splits the result into price impact, pool fees and stuck value, and finds the largest sale that keeps at least 98 percent of spot.
+4. **Check it against reality.** A calibration job asks the engine for a prediction and Jupiter for a real quote at the same moment, and publishes the gap.
+5. **Put it onchain.** A keeper writes each tracked token's haircuts and max clean exit to a Solana program, so any lender, DAO or vault can read exit depth directly.
 
-## Run locally
+Stablecoins and SOL carry no haircut by rule. Unpriced tokens are listed, never guessed. Every number on screen comes from the API.
 
-```bash
-cp .env.example .env
-pnpm install
-docker compose up --build
+## Accuracy, real numbers
+
+257 accepted samples across 51 tokens, taken on 5 Dec 2026 between 14:12 and 14:29 UTC, each a prediction and a Jupiter quote no more than 15 seconds apart. 51 more samples were rejected and are counted, not hidden.
+
+* Median absolute error: **63 bps** (half of estimates within 0.63 percent of the real quote)
+* P90 absolute error: **785 bps**
+* By sale size: 100 USD median 43, p90 151 bps; 1,000 USD median 67, p90 402 bps; 10,000 USD median 150, p90 2,003 bps
+* By dex: Raydium median 37 bps (85 samples); Pump.fun AMM median 128 bps (144 samples); Meteora DLMM median 101 bps (19 samples)
+
+This is thin data: two runs on one day. Large sales of thin pump.fun tokens miss most. The full scoreboard, with the ten worst samples, is at `/accuracy`.
+
+## Onchain registry
+
+Program `depth_registry`, Solana devnet: **4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ**
+https://solscan.io/account/4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ?cluster=devnet
+
+Each token has one account at a fixed address derived from its mint, holding spot price, haircuts for 1K, 5K, 25K and 100K dollar sales, max clean exit, confidence, slot and time. 51 accounts are live. The devnet registry mirrors mainnet tokens with real mainnet depth data; the mint owner check is a build flag that is on for mainnet builds and off on devnet, where mainnet mints do not exist.
+
+A second program, `guarded_vault` (devnet `8fsdWKy1xWfNoyhQdTeqevhWPiHM4dHq9BrF1JZXpdo7`), refuses any deposit worth more than the registry's max clean exit for that token.
+
+Read it from TypeScript with the SDK in `packages/sdk`:
+
+```ts
+import { Connection, PublicKey } from "@solana/web3.js";
+import { readDepth, isFresh } from "@cashout/sdk";
+
+const depth = await readDepth(new Connection("https://api.devnet.solana.com"), new PublicKey(mint));
+if (depth && isFresh(depth, { maxAgeSeconds: 900 })) console.log(depth.maxCleanExitUsd);
 ```
 
-The stack exposes the web app at `http://localhost:3000`, the API at `http://localhost:8080`, Postgres at `localhost:5432`, and Redis at `localhost:6379`. The API runs embedded migrations on startup. Add `COINGECKO_API_KEY` for market data and `HELIUS_API_KEY` for DAS wallet coverage. The standard Solana RPC fallback works without Helius.
+## CoinGecko API usage
 
-For development without containers:
+Every market number starts here. All calls go through the server; the key never reaches a browser.
 
-```bash
-pnpm dev
-cargo run --bin cashout-api
-cargo run --bin cashout-worker
-```
+* `GET /onchain/networks/solana/tokens/{address}`: spot price, name and symbol for the token exit page and the live price stream.
+* `GET /onchain/networks/solana/tokens/multi/{addresses}`: prices for every holding in a wallet, 30 at a time, and token metadata for the ingest job.
+* `GET /onchain/networks/solana/tokens/{address}/pools`: every pool for a token with reserve, 24 hour volume, dex and creation time. This is the depth the engine sells into, and it drives the risk flags and the registry.
+* `GET /onchain/networks/solana/tokens/{address}/info`: holder count and distribution (top 10, 11 to 20, 21 to 40, rest), mint and freeze authority, and categories.
+* `GET /onchain/networks/solana/pools/{pool}/trades`: the latest trades in the deepest pool for the live trades panel, over a WebSocket with a five second polling fallback.
+* `GET /coins/megafilter` and `GET /coins/list?include_platform=true`: pick pump.fun and Solana ecosystem tokens across liquidity buckets for the accuracy calibration.
 
-Never commit `.env`, keypairs, or private keys. The browser receives only `NEXT_PUBLIC_API_URL`. Keep CoinGecko and Helius credentials server side.
-
-## Verification
-
-```bash
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm --filter @cashout/web build
-pnpm --filter @cashout/web e2e
-cargo fmt --all -- --check
-cargo test --workspace
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-```
-
-The Playwright smoke suite starts a local web server and checks the landing, accuracy, and developer flows. The Anchor build and test commands are documented in `Anchor.toml`; deployment is intentionally manual.
+Responses are cached in Redis with per endpoint lifetimes, identical requests are coalesced, and a token bucket keeps usage under the plan's rate limit.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  Browser[Next.js web] --> API[Axum API]
-  API --> Engine[Pure Rust exit engine]
-  API --> CG[CoinGecko Onchain API]
-  API --> DAS[Helius DAS or Solana RPC]
-  API --> DB[(Postgres)]
-  API --> Cache[(Redis)]
-  Worker[Calibration and keeper worker] --> CG
-  Worker --> Jupiter[Jupiter quotes]
-  Worker --> DB
-  Worker --> Registry[depth_registry on Solana]
-  SDK[TypeScript SDK] --> Registry
+  subgraph Browser
+    Web[Next.js app on Vercel]
+  end
+  subgraph Server
+    API[Rust API, Axum]
+    Worker[Rust worker: ingest and keeper]
+    Engine[Exit engine crate]
+    PG[(Postgres)]
+    Redis[(Redis cache)]
+  end
+  CG[CoinGecko API]
+  Helius[Helius DAS and Solana mainnet RPC]
+  Jup[Jupiter quotes]
+  Devnet[Solana devnet: depth_registry]
+
+  Web -->|NEXT_PUBLIC_API_URL| API
+  API --> Engine
+  Worker --> Engine
+  API --> CG
+  API --> Helius
+  API --> PG
+  API --> Redis
+  API -->|read accounts| Devnet
+  Worker --> CG
+  Worker --> PG
+  Worker --> Redis
+  Worker -->|signed updates| Devnet
+  Worker -.->|calibration| Jup
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for the data flow, formulas, and known limits.
+## Run it locally
 
-## API surface
+Requirements: Node 22 or later with pnpm 11.5.2 (`corepack enable`), Rust 1.89 or later, Docker.
 
-| Route | Purpose |
-| --- | --- |
-| `GET /v1/token/{mint}/exit?size_usd=1000` | Exit estimate and deductions |
-| `GET /v1/token/{mint}/curve?size_usd=1000` | Exit curve points |
-| `GET /v1/token/{mint}/stream` | CoinGecko token updates over WebSocket |
-| `GET /v1/wallet/{address}` | Wallet payslip |
-| `GET /v1/accuracy` | Median and P90 error by bucket and DEX |
-| `GET /v1/discovery` | Recently indexed tokens |
-| `GET /v1/registry` | Depth registry update records |
-| `GET /healthz` | Service health |
-| `GET /docs` | OpenAPI route index |
+```sh
+cp .env.example .env        # fill in your own keys; never commit .env
+docker compose up --build   # postgres, redis, api :8080, worker, web :3000
+```
 
-## Deployment checklist
+Or run the pieces yourself:
 
-1. Create Postgres and Redis resources and set `DATABASE_URL` and `REDIS_URL`.
-2. Set `COINGECKO_API_KEY`, `SOLANA_RPC_URL` (mainnet, reads), `REGISTRY_RPC_URL` (devnet, registry writes), and `HELIUS_API_KEY` as server secrets.
-3. Build the API with `deploy/Dockerfile.api` and the worker with `deploy/Dockerfile.worker`.
-4. Deploy the web app from `apps/web` with `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_SITE_URL`.
-5. Run migrations through the API startup and verify `/healthz`.
-6. Keep `KEEPER_ENABLED=false` until the registry program is deployed and the keeper keypair is mounted securely.
-7. Deploy `depth_registry` to devnet, initialize config, verify unauthorized update rejection, and only then consider mainnet after explicit approval.
-8. Run the secret scan and confirm the built web bundle contains no server credentials.
+```sh
+pnpm install
+cargo run --release -p cashout-api                                # runs migrations on start
+NEXT_PUBLIC_API_URL=http://localhost:8080 pnpm --filter @cashout/web dev
+```
+
+Checks: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm --filter @cashout/web e2e`, `cargo test --workspace`, `pnpm anchor:test` (Anchor CLI 1.2.2, platform tools v1.57).
+
+## Deploy
+
+* API and worker on Railway, from the repository root, with config files `services/api/railway.toml` and `services/worker/railway.toml`. The API listens on `PORT`, serves `/health`, and runs database migrations on start.
+* Web on Vercel with root directory `apps/web` (`apps/web/vercel.json` pins pnpm 11.5.2). The only API setting the browser needs is `NEXT_PUBLIC_API_URL`.
+
+Environment variable names (values never go in the repository):
+
+* API: `COINGECKO_API_KEY`, `HELIUS_API_KEY`, `SOLANA_RPC_URL`, `REGISTRY_RPC_URL`, `DATABASE_URL`, `REDIS_URL`, `WEB_ORIGIN`, `PORT` (set by Railway)
+* Worker: `COINGECKO_API_KEY`, `REGISTRY_RPC_URL`, `DATABASE_URL`, `REDIS_URL`, `KEEPER_ENABLED`, `KEEPER_KEYPAIR_JSON`, `KEEPER_INTERVAL_SECONDS`, `KEEPER_MIN_BALANCE_LAMPORTS`, `INGEST_MAX_TOKENS`
+* Web: `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_SITE_URL`, `DEMO_WALLET` (server only, optional)
+
+## Limits
+
+* Estimates, not quotes. The engine sees only pools CoinGecko indexes, treats every pool as a 30 bps constant product pool, and does not model concentrated liquidity ranges.
+* Accuracy rests on 257 samples from one day. There is no scheduled daily calibration yet.
+* LP removal is unknown: CoinGecko does not track liquidity events for these pools, so the flag says so instead of showing zero.
+* Large wallets are valued for their top 50 positions by value; the rest are listed and kept out of the totals.
+* The registry and vault run on devnet. The vault records positions without moving tokens, because the mirrored mainnet mints do not exist on devnet, and it checks each deposit, not the position total.
+
+## Roadmap to mainnet
+
+1. Run calibration daily and publish the error trend, then feed the guarded depth multiplier back into the engine.
+2. Model concentrated liquidity pools from their tick ranges instead of a single reserve.
+3. Deploy `depth_registry` to mainnet with the strict mint check (the build refuses to compile a mainnet program without it), behind a multisig upgrade authority.
+4. Move the keeper authority to a hardware backed signer and add a second independent keeper.
+5. Give `guarded_vault` real token custody and a cap on the position total, then audit both programs.
 
 ## License
 
-MIT.
+MIT. Data by CoinGecko API. Estimates only, not financial advice.
