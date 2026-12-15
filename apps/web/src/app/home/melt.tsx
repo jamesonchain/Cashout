@@ -15,6 +15,18 @@ import { Ribbon } from "./ribbon";
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 const COUNT_UP_SECONDS = 1.2;
 
+/**
+ * In Geist Mono a comma or point takes a full digit cell, so "$139,891" read as "$139 , 891".
+ * Separators get a narrowing span. The input is always our own formatted number: anything that
+ * is not a digit, "$", "," or "." is dropped, so nothing else can reach the HTML.
+ */
+export function counterHtml(text: string): string {
+  return [...text]
+    .filter((char) => /[0-9$.,]/.test(char))
+    .map((char) => (char === "," || char === "." ? `<span class="sep">${char}</span>` : char))
+    .join("");
+}
+
 type Shown = { wallet: WalletSummary & { address: string }; source: DemoData["source"] };
 
 function sourceText(source: DemoData["source"], address: string): string {
@@ -51,7 +63,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     counterValue.current.value = value;
     // On the final take home, show the exact figure without odometer padding.
     const landed = Math.abs(value - takeHome.current) < 0.005;
-    if (counter.current) counter.current.textContent = landed ? money(value) : odometer(template.current, value);
+    if (counter.current) counter.current.innerHTML = counterHtml(landed ? money(value) : odometer(template.current, value));
   };
 
   // Build the melt timeline from the shown wallet. Scroll or a replay drives its progress.
@@ -172,7 +184,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
         <div className="melt-stage">
           <p className="eyebrow" id="melt-title">A payslip for a Solana bag</p>
           <p className="melt-caption">{reduced ? "Take home" : "Paper value, then what the market keeps"}</p>
-          <span ref={counter} className={`melt-number ${reduced ? "landed" : ""}`} aria-live="off">{counterText}</span>
+          <span ref={counter} className={`melt-number ${reduced ? "landed" : ""}`} aria-live="off" dangerouslySetInnerHTML={{ __html: counterHtml(counterText) }} />
           <span className="sr-only">Paper value {money(shown.wallet.paper_total_usd)}. Take home {money(shown.wallet.take_home_total_usd)}.</span>
           <div className="melt-stamps" aria-hidden="true">
             {steps.map((step, index) => (

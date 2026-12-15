@@ -8,6 +8,7 @@
 .melt-stage .eyebrow,.melt-caption,.ribbon-note{text-shadow:0 1px 12px rgba(11,13,16,.9)}
 .melt-number{font:500 clamp(48px,9.5vw,148px)/0.95 var(--mono);letter-spacing:-.06em;color:var(--paper);font-variant-numeric:tabular-nums;white-space:nowrap}
 .melt-number.landed{color:var(--gain)}
+.melt-number .sep{display:inline-block;margin:0 -.2em}
 .melt-stamps{position:relative;height:0}
 .stamp-anchor{position:absolute;left:0;top:-2em}
 .stamp-anchor:nth-child(2){left:22%}
