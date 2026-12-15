@@ -6,6 +6,14 @@ mod keeper;
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
+    let missing = missing_required(|name| env::var(name).ok());
+    if !missing.is_empty() {
+        eprintln!(
+            "worker: refusing to start, missing required environment variables: {}. Set them in the service settings; values are never logged.",
+            missing.join(", ")
+        );
+        std::process::exit(1);
+    }
     let app_name = env::var("APP_NAME").unwrap_or_else(|_| "Cashout".to_owned());
     let interval = env::var("CALIBRATION_INTERVAL_SECONDS").unwrap_or_else(|_| "86400".to_owned());
     println!("{app_name} calibration worker configured for {interval}s intervals");
@@ -48,4 +56,39 @@ async fn wait_for_shutdown() -> std::io::Result<()> {
     }
     println!("worker shutting down");
     Ok(())
+}
+
+/// Variables the worker cannot run without. Values are never read into logs.
+const REQUIRED: [&str; 3] = ["REGISTRY_RPC_URL", "DATABASE_URL", "REDIS_URL"];
+
+fn missing_required(get: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    REQUIRED
+        .into_iter()
+        .filter(|name| get(name).is_none_or(|value| value.trim().is_empty()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_every_missing_or_empty_variable() {
+        let all = |_: &str| Some("set".to_owned());
+        assert!(missing_required(all).is_empty());
+        let none = |_: &str| None;
+        assert_eq!(
+            missing_required(none),
+            vec!["REGISTRY_RPC_URL", "DATABASE_URL", "REDIS_URL"]
+        );
+        let partial = |name: &str| {
+            (name == "DATABASE_URL")
+                .then(|| "set".to_owned())
+                .or_else(|| (name == "REDIS_URL").then(|| " ".to_owned()))
+        };
+        assert_eq!(
+            missing_required(partial),
+            vec!["REGISTRY_RPC_URL", "REDIS_URL"]
+        );
+    }
 }
