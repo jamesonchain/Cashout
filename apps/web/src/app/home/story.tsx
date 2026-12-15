@@ -18,8 +18,17 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 function usePinnedScene(scene: RefObject<HTMLElement | null>, reduced: boolean, ready: boolean, build: (timeline: gsap.core.Timeline) => void, deps: unknown[]) {
   useIsoLayoutEffect(() => {
     if (reduced || !ready || !scene.current) return;
+    const element = scene.current;
+    // Pin only when the scene fits on screen; a taller scene would hide its own content while
+    // pinned, so it scrubs in place instead. Pinned scenes fill the viewport (the `pinned` class).
+    const fits = element.scrollHeight <= window.innerHeight * 0.92;
+    if (fits) element.classList.add("pinned");
     const context = gsap.context(() => {
-      const timeline = gsap.timeline({ scrollTrigger: { trigger: scene.current, start: "top top", end: "+=130%", pin: true, scrub: 0.6, invalidateOnRefresh: true } });
+      const timeline = gsap.timeline({
+        scrollTrigger: fits
+          ? { trigger: element, start: "top top", end: "+=120%", pin: true, scrub: 0.6, invalidateOnRefresh: true }
+          : { trigger: element, start: "top 75%", end: "bottom 60%", scrub: 0.6, invalidateOnRefresh: true },
+      });
       build(timeline);
     }, scene);
     // Scenes pin when their data arrives, in any order. Re-sort and refresh so every trigger
@@ -28,6 +37,7 @@ function usePinnedScene(scene: RefObject<HTMLElement | null>, reduced: boolean, 
     ScrollTrigger.refresh();
     return () => {
       context.revert();
+      element.classList.remove("pinned");
       ScrollTrigger.refresh();
     };
   }, [reduced, ready, ...deps]);
