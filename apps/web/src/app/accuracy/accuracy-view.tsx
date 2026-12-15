@@ -67,6 +67,8 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
         <p className="lede">Nine in ten land within {bpsInWords(data.p90_abs_error_bps)}. The other one in ten misses by more, mostly on large sales of thin tokens. Every miss is below.</p>
       </header>
 
+      <p className="data-sources">Quote data: Jupiter quotes, requested by Cashout at the moment of each prediction. Predictions: the Cashout engine on CoinGecko pool data.</p>
+
       <section className="score-row" aria-label="Headline numbers">
         <div><span className="field-label">Median error</span><strong className="num">{Math.round(data.median_abs_error_bps)}<small className="unit">bps</small></strong></div>
         <div><span className="field-label">P90 error</span><strong className="num">{Math.round(data.p90_abs_error_bps)}<small className="unit">bps</small></strong></div>
