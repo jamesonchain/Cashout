@@ -1,0 +1,12 @@
+# Railway config for the Cashout worker (pool ingest and devnet registry keeper).
+# In the Railway service settings keep Root Directory empty (the repository root) and set
+# Config File Path to /services/worker/railway.toml. Do not generate a public domain: the worker
+# serves no public traffic. Railway restarts it whenever it exits.
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "deploy/Dockerfile.worker"
+watchPatterns = ["services/worker/**", "crates/**", "programs/depth_registry/**", "migrations/**", "Cargo.toml", "Cargo.lock", "deploy/Dockerfile.worker"]
+
+[deploy]
+startCommand = "/usr/local/bin/cashout-worker"
+restartPolicyType = "ALWAYS"
