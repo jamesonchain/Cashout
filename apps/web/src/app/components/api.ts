@@ -9,7 +9,7 @@ const SERVER_API_URL = (typeof window === "undefined" ? process.env.API_INTERNAL
 export type Deductions = { stuck_usd: number; fees_usd: number; price_impact_usd: number };
 
 export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; decimals: number; paper_usd: number; take_home_usd: number; haircut_usd: number; stuck_usd: number; fees_usd: number; price_impact_usd: number; status: "priced" | "unpriced" };
-export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: Deductions; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; total_positions: number; truncated_count: number; source: string };
+export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: Deductions; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; total_positions: number; truncated_count: number; skipped?: { mint: string; symbol: string | null; reason: "timed_out" | "beyond_top_50" }[]; source: string };
 
 export type ExitPoint = { size_usd: number; exit_usd: number; haircut_pct: number; stuck_usd: number; fees_usd: number; price_impact_usd: number };
 export type TokenFlags = { lp_removed_24h_pct: number | null; thin_pool: boolean; single_pool_dependence: boolean; churn: boolean; pool_age_under_3_days: boolean; holder_concentration: boolean | null; mint_authority_active: boolean; freeze_authority_active: boolean; tokenized_stock: boolean };

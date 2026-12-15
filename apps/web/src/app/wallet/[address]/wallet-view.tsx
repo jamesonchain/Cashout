@@ -185,10 +185,17 @@ function Notes({ data }: { data: WalletData }) {
         <h3>No haircut by rule</h3>
         <p>Stablecoins and SOL carry no haircut. Their markets are deep enough that a wallet sized sale moves them very little.</p>
       </div>
-      {data.truncated_count > 0 ? (
+      {(data.skipped?.length ?? 0) > 0 || data.truncated_count > 0 ? (
         <div>
           <h3>Large wallet</h3>
-          <p>Showing the top 50 positions by value. <span className="num">{data.truncated_count}</span> smaller positions are counted in the totals but not listed.</p>
+          <p>
+            Valued the top 50 positions by value.{" "}
+            {(() => {
+              const beyond = data.skipped?.filter((item) => item.reason === "beyond_top_50").length ?? data.truncated_count;
+              const slow = data.skipped?.filter((item) => item.reason === "timed_out").length ?? 0;
+              return `${beyond ? `${beyond} smaller ${beyond === 1 ? "position was" : "positions were"} not valued. ` : ""}${slow ? `${slow} ${slow === 1 ? "position" : "positions"} took too long to price. ` : ""}They are not in the totals.`;
+            })()}
+          </p>
         </div>
       ) : null}
       <div className="unpriced">
