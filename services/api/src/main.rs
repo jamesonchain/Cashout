@@ -1496,6 +1496,14 @@ async fn request_guard(
     response
 }
 
+/// Hosts such as Railway set PORT; locally the API keeps 8080.
+fn listen_address(port: Option<&str>) -> SocketAddr {
+    let port = port
+        .and_then(|value| value.trim().parse::<u16>().ok())
+        .unwrap_or(8080);
+    SocketAddr::from(([0, 0, 0, 0], port))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
@@ -1555,7 +1563,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .allow_origin(tower_http::cors::Any)
                 .allow_methods([axum::http::Method::GET]),
         );
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await?;
+    let address = listen_address(env::var("PORT").ok().as_deref());
+    info!(%address, "listening");
+    let listener = tokio::net::TcpListener::bind(address).await?;
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
@@ -1567,6 +1577,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn listens_on_port_from_the_environment() {
+        assert_eq!(listen_address(Some("4321")).port(), 4321);
+        assert_eq!(listen_address(None).port(), 8080);
+        assert_eq!(listen_address(Some("not a port")).port(), 8080);
+        assert!(listen_address(Some("9000")).ip().is_unspecified());
+    }
+
     #[test]
     fn metric_calculates_percentiles() {
         let result = metric(&[10.0, 20.0, 30.0, 40.0, 50.0]);
