@@ -1496,6 +1496,32 @@ async fn request_guard(
     response
 }
 
+/// `WEB_ORIGIN` as a list, for example "https://cashout.vercel.app,https://cashout.app".
+fn parse_origins(value: Option<&str>) -> Vec<String> {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(|origin| origin.trim().trim_end_matches('/').to_owned())
+        .filter(|origin| !origin.is_empty())
+        .collect()
+}
+
+/// An exact WEB_ORIGIN match, or a localhost origin on any port for local development.
+fn origin_allowed(origin: &str, web_origins: &[String]) -> bool {
+    if web_origins.iter().any(|allowed| allowed == origin) {
+        return true;
+    }
+    let host = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .unwrap_or_default();
+    let name = host.split(':').next().unwrap_or_default();
+    let port_ok = host.split_once(':').is_none_or(|(_, port)| {
+        !port.is_empty() && port.chars().all(|character| character.is_ascii_digit())
+    });
+    matches!(name, "localhost" | "127.0.0.1") && port_ok
+}
+
 /// Hosts such as Railway set PORT; locally the API keeps 8080.
 fn listen_address(port: Option<&str>) -> SocketAddr {
     let port = port
@@ -1540,6 +1566,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 CoinGeckoClient::new(env::var("COINGECKO_API_KEY").unwrap_or_default())
             }),
     };
+    let web_origins = parse_origins(env::var("WEB_ORIGIN").ok().as_deref());
     let limiter = Arc::new(Mutex::new(HashMap::new()));
     let app = Router::new()
         .route("/health", get(healthz))
@@ -1556,11 +1583,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/registry", get(registry))
         .with_state(state)
         .layer(axum::middleware::from_fn_with_state(limiter, request_guard))
-        // Public read only API: the web app and third party builders call it from browsers.
-        // GET only, no credentials, so any origin may read it.
+        // Browsers may call the API from WEB_ORIGIN (comma separated) and from localhost.
         .layer(
             tower_http::cors::CorsLayer::new()
-                .allow_origin(tower_http::cors::Any)
+                .allow_origin(tower_http::cors::AllowOrigin::predicate(
+                    move |origin, _| {
+                        origin
+                            .to_str()
+                            .is_ok_and(|value| origin_allowed(value, &web_origins))
+                    },
+                ))
                 .allow_methods([axum::http::Method::GET]),
         );
     let address = listen_address(env::var("PORT").ok().as_deref());
@@ -1577,6 +1609,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cors_allows_web_origin_and_localhost_only() {
+        let origins = parse_origins(Some(" https://cashout.vercel.app/ , https://cashout.app "));
+        assert_eq!(
+            origins,
+            vec!["https://cashout.vercel.app", "https://cashout.app"]
+        );
+        assert!(origin_allowed("https://cashout.vercel.app", &origins));
+        assert!(origin_allowed("https://cashout.app", &origins));
+        assert!(origin_allowed("http://localhost:3000", &origins));
+        assert!(origin_allowed("http://127.0.0.1:3100", &origins));
+        assert!(origin_allowed("http://localhost", &origins));
+        assert!(!origin_allowed("https://evil.example", &origins));
+        assert!(!origin_allowed("http://localhost.evil.example", &origins));
+        assert!(!origin_allowed(
+            "https://cashout.vercel.app.evil.example",
+            &origins
+        ));
+        assert!(!origin_allowed("http://localhost:abc", &origins));
+        assert!(parse_origins(None).is_empty());
+    }
+
     #[test]
     fn listens_on_port_from_the_environment() {
         assert_eq!(listen_address(Some("4321")).port(), 4321);
