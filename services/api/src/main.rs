@@ -28,6 +28,7 @@ use tracing::info;
 
 mod market;
 mod onchain;
+mod wallet_cache;
 
 #[derive(Clone)]
 struct AppState {
@@ -39,6 +40,7 @@ struct AppState {
     /// Devnet RPC for registry reads. Never sent to clients.
     registry_rpc_url: String,
     registry_cache: Arc<tokio::sync::Mutex<Option<(Instant, serde_json::Value)>>>,
+    wallet_cache: Arc<wallet_cache::WalletCache>,
 }
 type RateLimiter = Arc<Mutex<HashMap<IpAddr, RateWindow>>>;
 struct RateWindow {
@@ -945,6 +947,11 @@ async fn wallet(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     validate_wallet(&address)?;
+    if let Some(cached) = state.wallet_cache.get(&address).await
+        && let Ok(value) = serde_json::from_slice::<serde_json::Value>(&cached)
+    {
+        return Ok(Json(value));
+    }
     let (mut holdings, source) = fetch_wallet_holdings(&state, &address).await?;
     let balance_body = state
         .http
@@ -1066,23 +1073,25 @@ async fn wallet(
     tokens.sort_by(|left, right| right.paper_usd.total_cmp(&left.paper_usd));
     let truncated_count = tokens.len().saturating_sub(50);
     tokens.truncate(50);
-    Ok(Json(
-        serde_json::to_value(WalletResponse {
-            address,
-            paper_total_usd,
-            take_home_total_usd,
-            deductions,
-            dust_count: actual_dust,
-            unpriced_count,
-            trapped_positions,
-            tokens,
-            total_positions,
-            truncated_count,
-            skipped,
-            source,
-        })
-        .map_err(|error| ApiError::internal(error.to_string()))?,
-    ))
+    let value = serde_json::to_value(WalletResponse {
+        address: address.clone(),
+        paper_total_usd,
+        take_home_total_usd,
+        deductions,
+        dust_count: actual_dust,
+        unpriced_count,
+        trapped_positions,
+        tokens,
+        total_positions,
+        truncated_count,
+        skipped,
+        source,
+    })
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    if let Ok(bytes) = serde_json::to_vec(&value) {
+        state.wallet_cache.set(&address, &bytes).await;
+    }
+    Ok(Json(value))
 }
 
 const TRADES_LIMIT: usize = 20;
@@ -1509,6 +1518,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|value| !value.is_empty())
             .unwrap_or_else(|| "https://api.devnet.solana.com".to_owned()),
         registry_cache: Arc::new(tokio::sync::Mutex::new(None)),
+        wallet_cache: Arc::new(
+            wallet_cache::WalletCache::connect(env::var("REDIS_URL").ok().as_deref()).await,
+        ),
         solana_rpc_url: env::var("SOLANA_RPC_URL")
             .unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".to_owned()),
         coingecko: CoinGeckoClient::new(cg_key)
