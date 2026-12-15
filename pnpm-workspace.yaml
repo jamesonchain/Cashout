@@ -6,3 +6,6 @@ allowBuilds:
   esbuild: true
   sharp: true
   utf-8-validate: true
+overrides:
+  # Security: GHSA-f88m-g3jw-g9cj, GHSA-rgj7-g3m4-5g8c, GHSA-wq5f-xc86-pv6w. next allows ^0.35.5.
+  sharp: ^0.35.5
