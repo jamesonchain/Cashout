@@ -1534,6 +1534,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let limiter = Arc::new(Mutex::new(HashMap::new()));
     let app = Router::new()
+        .route("/health", get(healthz))
         .route("/healthz", get(healthz))
         .route("/docs", get(docs))
         .route("/v1/token/{mint}/exit", get(token_exit))
