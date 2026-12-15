@@ -9,7 +9,7 @@ import dynamic from "next/dynamic";
 
 // The palette and its motion code load on first use, not on every page view.
 const CommandPalette = dynamic(() => import("./command-palette").then((module) => module.CommandPalette), { ssr: false });
-import { GITHUB_URL, NAV_ITEMS } from "./nav-items";
+import { COINGECKO_API_URL, GITHUB_URL, NAV_ITEMS } from "./nav-items";
 import { NavSearch } from "./nav-search";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -42,7 +42,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </header>
       <div id="main">{children}</div>
       <footer className="chrome-footer">
-        <span>Data by <a href="https://www.coingecko.com/en/api" target="_blank" rel="noreferrer">CoinGecko API</a></span>
+        <span>Powered by <a href={COINGECKO_API_URL} target="_blank" rel="noreferrer">CoinGecko API</a></span>
         <span>Estimates only. Not financial advice.</span>
         <a href={GITHUB_URL} target="_blank" rel="noreferrer">GitHub</a>
         <ApiStatus />

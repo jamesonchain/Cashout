@@ -1,5 +1,7 @@
 "use client";
 
+import { COINGECKO_API_URL } from "@/app/components/nav-items";
+
 import { motion, useReducedMotion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
@@ -111,7 +113,7 @@ function Payslip({ data }: { data: WalletData }) {
       </div>
       <div className="payslip-foot">
         <span>Estimates only</span>
-        <span>Data by CoinGecko API</span>
+        <span>Powered by <a href={COINGECKO_API_URL} target="_blank" rel="noreferrer">CoinGecko API</a></span>
       </div>
     </section>
   );

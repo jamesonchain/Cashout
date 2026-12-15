@@ -1,3 +1,4 @@
+import { COINGECKO_API_URL } from "@/app/components/nav-items";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { APP_NAME } from "@/brand";
@@ -61,7 +62,7 @@ const depth = await readDepth(connection, new PublicKey(MINT));`;
       <section className="endpoint-list" aria-labelledby="endpoint-title"><div className="section-head"><h2 id="endpoint-title">Main endpoints</h2><a href={`${API_URL}/docs`} target="_blank" rel="noreferrer">OpenAPI docs</a></div>{endpoints.map(([endpoint, description]) => <div className="endpoint-row" key={endpoint}><code>{endpoint}</code><span>{description}</span></div>)}</section>
       <section className="code-panel"><div className="code-heading"><span className="field-label">Real trimmed response</span><span className="muted-copy">Fetched from the API at build time</span></div><pre><code>{exampleJson(example)}</code></pre></section>
       <section className="developer-grid"><div className="code-panel"><div className="code-heading"><span className="field-label">SDK</span><CopyButton value={sdk} /></div><pre><code>{sdk}</code></pre><p className="muted-copy">The client derives the depth PDA, reads the account and returns null when no account exists. The haircut array is ordered for 1,000, 5,000, 25,000 and 100,000 USD.</p></div><div className="developer-notes"><h2>Registry and limits</h2><p>Program id: <code>4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ</code></p><p><a href="https://solscan.io/account/4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ?cluster=devnet" target="_blank" rel="noreferrer">View the devnet program on Solscan</a></p><p>Requests are limited to 120 per IP per minute. Cache responses, handle 429, and never treat an estimate as an executable quote.</p><CopyButton value="4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ" label="Copy program id" /></div></section>
-      <footer className="product-footer">Data by <a href="https://www.coingecko.com/en/api" rel="noreferrer">CoinGecko API</a>. Estimates only. Not financial advice.</footer>
+      <footer className="product-footer">Powered by <a href={COINGECKO_API_URL} target="_blank" rel="noreferrer">CoinGecko API</a>. Estimates only. Not financial advice.</footer>
     </main>
   );
 }

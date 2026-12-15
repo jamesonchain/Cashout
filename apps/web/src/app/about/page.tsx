@@ -1,3 +1,4 @@
+import { COINGECKO_API_URL } from "@/app/components/nav-items";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { APP_NAME } from "@/brand";
@@ -17,7 +18,7 @@ export default function AboutPage() {
         <article><h2>Which source feeds which number</h2><p>The CoinGecko token price endpoint feeds spot price and identity. The CoinGecko pools endpoint feeds reserves, liquidity, volume, pool count and the exit curve. CoinGecko token info feeds holder and authority fields. Solana RPC confirms account state. The Jupiter quote endpoint feeds the public accuracy comparison.</p></article>
       </section>
       <section className="worked-example"><h2>Estimates only</h2><p>Every number is a point in time. A displayed take home value is useful for a decision, but it is not a promise that a route will fill at that amount.</p></section>
-      <footer className="product-footer">Data by <a href="https://www.coingecko.com/en/api" rel="noreferrer">CoinGecko API</a>. Estimates only. Not financial advice.</footer>
+      <footer className="product-footer">Powered by <a href={COINGECKO_API_URL} target="_blank" rel="noreferrer">CoinGecko API</a>. Estimates only. Not financial advice.</footer>
     </main>
   );
 }
