@@ -1,5 +1,6 @@
 "use client";
 
+import { CoinGeckoAttribution } from "@/app/components/coingecko-attribution";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Link from "next/link";
@@ -76,6 +77,7 @@ function ProblemScene({ demo, reduced }: { demo: DemoData; reduced: boolean }) {
           <div className="bar-row"><span className="bar-label">Exit pays</span><div className="bar-track"><div className="bar gap" /><div ref={exitBar} className="bar exit" style={{ width: reduced ? `${share}%` : "100%" }} /></div><b className="num gain"><span ref={exitValue}>{money(reduced ? result.exit : result.size)}</span></b></div>
           <p className="bar-lost">The market keeps <span ref={lostValue} className="num deduction">−{money(reduced ? result.lost : 0)}</span>, {percent(result.lostPct)} of the sale.</p>
         </div>
+        <CoinGeckoAttribution className="cg-bars" />
       </section>
     </div>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { CoinGeckoAttribution } from "@/app/components/coingecko-attribution";
 import { useEffect, useMemo, useState } from "react";
 import { API_URL, ExitData, getApi, HolderDistribution, Trade, TradesData } from "@/app/components/api";
 import { AddressChip, CopyButton, EmptyState, ErrorState, FlagBadge } from "@/app/components/shared";
@@ -90,6 +91,7 @@ function Pools({ data }: { data: ExitData }) {
           ))}
         </tbody>
       </table>
+      <CoinGeckoAttribution className="cg-pools" />
       {data.pools.length > POOLS_SHOWN ? <p className="chart-note">{data.pools.length - POOLS_SHOWN} smaller pools hold the remaining {sharePercent(data.pools.slice(POOLS_SHOWN).reduce((sum, pool) => sum + pool.depth_share_pct, 0))} of depth.</p> : null}
     </section>
   );
@@ -215,6 +217,7 @@ export function TokenView({ data }: { data: ExitData }) {
           <AddressChip address={data.mint} />
           <span className="muted-copy">Confidence {data.confidence} of 100</span>
         </div>
+        <CoinGeckoAttribution />
         <div className="flag-row" aria-label="Risk flags">
           {flags.map((flag) => <FlagBadge key={flag.label} label={flag.label} tone={flag.tone} detail={flag.detail} />)}
         </div>

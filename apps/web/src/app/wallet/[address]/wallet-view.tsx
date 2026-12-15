@@ -1,5 +1,6 @@
 "use client";
 
+import { CoinGeckoAttribution } from "@/app/components/coingecko-attribution";
 import { COINGECKO_API_URL } from "@/app/components/nav-items";
 
 import { motion, useReducedMotion } from "motion/react";
@@ -238,6 +239,7 @@ export function WalletView({ address, data }: { address: string; data: WalletDat
       ) : (
         <>
           <Payslip data={data} />
+          <CoinGeckoAttribution className="cg-below-payslip" />
           <ShareRow data={data} address={address} />
           <TrappedStrip tokens={data.trapped_positions} />
           <Positions tokens={data.tokens} />

@@ -90,3 +90,10 @@
   .chrome-footer{flex-wrap:wrap;gap:10px 18px}
   .chrome-footer .api-status{margin-left:0;width:100%}
 }
+/* CoinGecko attribution line */
+.cg-attribution{display:flex;align-items:center;gap:8px;margin:0;color:var(--muted);font-size:12px}
+.cg-attribution a{display:inline-flex;align-items:center}
+.cg-attribution img{display:block;height:16px;width:auto}
+.cg-below-payslip{margin-top:-14px}
+.cg-ledger{margin:0 0 14px}
+.cg-pools{margin-top:12px}

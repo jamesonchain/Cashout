@@ -1,5 +1,6 @@
 "use client";
 
+import { CoinGeckoAttribution } from "@/app/components/coingecko-attribution";
 import type { gsap } from "gsap";
 import { FormEvent, MutableRefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, getApi, WalletData } from "@/app/components/api";
@@ -198,6 +199,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
           ))}
           <div className="ledger-row total" ref={totalRow}><span>Take home</span><b className="num gain">{money(shown.wallet.take_home_total_usd)}</b></div>
           <p className="ledger-source">{sourceText(shown.source, shown.wallet.address)}</p>
+          <CoinGeckoAttribution className="cg-ledger" />
           <form className="melt-form" onSubmit={replayWith}>
             <label htmlFor="wallet-address">Check any Solana wallet</label>
             <div className="melt-input">
