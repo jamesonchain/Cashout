@@ -187,8 +187,23 @@ struct WalletResponse {
     tokens: Vec<WalletTokenResponse>,
     total_positions: usize,
     truncated_count: usize,
+    /// Holdings not valued in this response: beyond the top 50 by value or over the time budget.
+    /// Their value is not in the totals.
+    skipped: Vec<SkippedHolding>,
     source: &'static str,
 }
+
+#[derive(Debug, Clone, Serialize)]
+struct SkippedHolding {
+    mint: String,
+    symbol: Option<String>,
+    reason: &'static str,
+}
+
+const WALLET_MAX_VALUED: usize = 50;
+const WALLET_CONCURRENCY: usize = 8;
+const WALLET_HOLDING_TIMEOUT: Duration = Duration::from_secs(5);
+const WALLET_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Debug, Clone)]
 struct WalletHolding {
@@ -797,6 +812,52 @@ fn stable_or_sol(mint: &str) -> bool {
     matches!(mint, SOL_MINT | USDC_MINT | USDT_MINT)
 }
 
+/// The payslip only needs the deductions for one size, so the wallet path skips token info,
+/// the mainnet authority check and the 64 point curve that the token page uses.
+async fn wallet_exit(
+    state: &AppState,
+    mint: &str,
+    spot: f64,
+    paper: f64,
+) -> Result<cashout_engine::ExitResult, ApiError> {
+    let pools = state
+        .coingecko
+        .top_pools("solana", mint)
+        .await
+        .map_err(|error| ApiError::internal(error.to_string()))?;
+    let snapshots = pools
+        .data
+        .iter()
+        .filter_map(|pool| {
+            let reserve = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
+            Some(PoolSnapshot {
+                reserve_usd: reserve,
+                fee_bps: 30.0,
+                effective_depth_factor: 1.0,
+                volume_24h_usd: parse_number(
+                    pool.attributes
+                        .volume_usd
+                        .as_ref()
+                        .and_then(|value| value.h24.as_deref()),
+                )
+                .unwrap_or(0.0),
+            })
+        })
+        .collect::<Vec<_>>();
+    if snapshots.is_empty() {
+        return Err(ApiError::bad_request(
+            "no_pool_depth",
+            "no usable pool depth",
+        ));
+    }
+    Ok(estimate(&ExitInput {
+        spot_price_usd: spot,
+        position_usd: paper,
+        pools: snapshots,
+        flags: RiskFlags::default(),
+    }))
+}
+
 async fn value_wallet_holding(
     state: &AppState,
     holding: WalletHolding,
@@ -847,7 +908,7 @@ async fn value_wallet_holding(
             status: "priced",
         };
     }
-    match build_exit(state, &holding.mint, paper).await {
+    match wallet_exit(state, &holding.mint, spot.unwrap_or(0.0), paper).await {
         Ok(exit) => WalletTokenResponse {
             mint: holding.mint,
             symbol: holding.symbol,
@@ -927,11 +988,16 @@ async fn wallet(
                 .map(|value| (token.attributes.address, value))
         })
         .collect();
-    let mut tokens = Vec::new();
     let mut actual_dust = 0_usize;
+    let mut candidates: Vec<(WalletHolding, f64)> = Vec::new();
     for holding in holdings {
         let preliminary = if stable_or_sol(&holding.mint) {
             holding.amount
+                * if holding.mint == SOL_MINT {
+                    prices.get(SOL_MINT).copied().unwrap_or(0.0)
+                } else {
+                    1.0
+                }
         } else {
             holding.amount * prices.get(&holding.mint).copied().unwrap_or(0.0)
         };
@@ -940,8 +1006,50 @@ async fn wallet(
             actual_dust += 1;
             continue;
         }
-        tokens.push(value_wallet_holding(&state, holding, &prices).await);
+        candidates.push((holding, preliminary));
     }
+    // Value the largest holdings first, at most WALLET_MAX_VALUED, eight at a time, each under a
+    // per holding timeout and all inside one request budget. Anything not valued is listed.
+    candidates.sort_by(|left, right| right.1.total_cmp(&left.1));
+    let beyond_cap = candidates.split_off(candidates.len().min(WALLET_MAX_VALUED));
+    let deadline = tokio::time::Instant::now() + WALLET_BUDGET;
+    let results: Vec<(WalletHolding, Option<WalletTokenResponse>)> =
+        futures_util::stream::iter(candidates)
+            .map(|(holding, _)| {
+                let state = state.clone();
+                let prices = &prices;
+                async move {
+                    let limit = WALLET_HOLDING_TIMEOUT
+                        .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+                    let valued = tokio::time::timeout(
+                        limit,
+                        value_wallet_holding(&state, holding.clone(), prices),
+                    )
+                    .await
+                    .ok();
+                    (holding, valued)
+                }
+            })
+            .buffer_unordered(WALLET_CONCURRENCY)
+            .collect()
+            .await;
+    let mut tokens = Vec::new();
+    let mut skipped: Vec<SkippedHolding> = Vec::new();
+    for (holding, valued) in results {
+        match valued {
+            Some(token) => tokens.push(token),
+            None => skipped.push(SkippedHolding {
+                mint: holding.mint,
+                symbol: holding.symbol,
+                reason: "timed_out",
+            }),
+        }
+    }
+    skipped.extend(beyond_cap.into_iter().map(|(holding, _)| SkippedHolding {
+        mint: holding.mint,
+        symbol: holding.symbol,
+        reason: "beyond_top_50",
+    }));
     let unpriced_count = tokens
         .iter()
         .filter(|token| token.status == "unpriced")
@@ -970,6 +1078,7 @@ async fn wallet(
             tokens,
             total_positions,
             truncated_count,
+            skipped,
             source,
         })
         .map_err(|error| ApiError::internal(error.to_string()))?,
