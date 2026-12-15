@@ -7,7 +7,7 @@ Built for Long Tail, a CoinGecko API x Superteam hackathon, in the Analytics, Da
 ## Live demo
 
 * App: https://cashout-three.vercel.app
-* Demo video: **VIDEO_LINK_HERE**
+* Demo video: https://youtu.be/7m9DKrkH9jQ
 * Try a wallet: https://cashout-three.vercel.app/wallet/8CxUEpkDR1orYnk71te4yZDaTXAHi9cxoBC2D8Lwsi8L
 * Try a token: https://cashout-three.vercel.app/token/6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump
 
