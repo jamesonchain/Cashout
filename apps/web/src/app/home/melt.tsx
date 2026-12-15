@@ -87,7 +87,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
       ScrollTrigger.create({
         trigger: scene.current,
         start: "top top",
-        end: "+=240%",
+        end: "+=200%",
         pin: true,
         invalidateOnRefresh: true,
         onRefresh: () => tl.invalidate(),
