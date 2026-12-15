@@ -11,3 +11,5 @@ overrides:
   sharp: ^0.35.5
   # Security: GHSA-6g55-p6wh-862q, GHSA-r28c-9q8g-f849, GHSA-fxqj-rqcc-2cmp. next pins 8.4.31.
   postcss: ^8.5.23
+  # Security: GHSA-5c6j-r48x-rmvq (RCE) and later fixes, through ts-mocha and mocha.
+  serialize-javascript: ^7.1.5
