@@ -7,6 +7,8 @@ describe("format", () => {
     expect(money(250000.4)).toBe("$250,000");
     expect(money(Number.NaN)).toBe("$0.00");
     expect(compactMoney(3_520_818)).toBe("$3.5M");
+    expect(compactMoney(10)).toBe("$10");
+    expect(compactMoney(0)).toBe("$0");
   });
   it("keeps small token prices readable", () => {
     expect(price(0.006648)).toBe("$0.006648");

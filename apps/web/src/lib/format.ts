@@ -1,6 +1,8 @@
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd0 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-const compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
+// minimumFractionDigits is explicit: Node and Chrome disagree on the default for compact currency,
+// which made server and browser render "$10.0" and "$10" and broke hydration.
+const compact = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", minimumFractionDigits: 0, maximumFractionDigits: 1 });
 
 function finite(value: number): number {
   return Number.isFinite(value) ? value : 0;
