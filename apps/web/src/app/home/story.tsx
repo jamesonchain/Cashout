@@ -92,7 +92,7 @@ function SimulatorScene({ demo, reduced }: { demo: DemoData; reduced: boolean })
   usePinnedScene(scene, reduced, true, (timeline) => {
     const length = path.current?.getTotalLength() ?? 1000;
     if (path.current) gsap.set(path.current, { strokeDasharray: length, strokeDashoffset: length });
-    timeline.fromTo(panel.current, { clipPath: "circle(6% at 50% 50%)" }, { clipPath: "circle(75% at 50% 50%)", ease: "power2.out", duration: 0.5 })
+    timeline.fromTo(panel.current, { clipPath: "circle(40% at 50% 50%)" }, { clipPath: "circle(75% at 50% 50%)", ease: "power2.out", duration: 0.5 })
       .to(path.current, { strokeDashoffset: 0, ease: "none", duration: 0.5 }, 0.15);
   }, [d]);
   return (
@@ -173,7 +173,7 @@ function RegistryScene({ reduced }: { reduced: boolean }) {
   useEffect(() => { getApi<RegistryData>("/v1/registry").then(setData).catch(() => setFailed(true)); }, []);
   const live = useMemo(() => (data?.tokens ?? []).filter((token) => token.onchain).sort((left, right) => (left.onchain?.haircut_bps[3] ?? 0) - (right.onchain?.haircut_bps[3] ?? 0)), [data]);
   usePinnedScene(scene, reduced, live.length > 0, (timeline) => {
-    timeline.fromTo(".reg-tile", { rotateX: -90, autoAlpha: 0, transformOrigin: "50% 0%" }, { rotateX: 0, autoAlpha: 1, ease: "back.out(1.6)", stagger: { each: 0.02, grid: "auto", from: "start" } });
+    timeline.fromTo(".reg-tile", { rotateX: -55, autoAlpha: 0.35, transformOrigin: "50% 0%" }, { rotateX: 0, autoAlpha: 1, ease: "back.out(1.6)", stagger: { each: 0.02, grid: "auto", from: "start" } });
   }, [live.length]);
   return (
     <div className="pin-wrap">
