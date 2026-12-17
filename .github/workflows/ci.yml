@@ -23,3 +23,25 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Install gitleaks 8.30.1
+        run: |
+          v=8.30.1
+          base="https://github.com/gitleaks/gitleaks/releases/download/v$v"
+          curl -sSfL -o gitleaks.tar.gz "$base/gitleaks_${v}_linux_x64.tar.gz"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${v}_checksums.txt"
+          grep "gitleaks_${v}_linux_x64.tar.gz" checksums.txt | sed "s/gitleaks_${v}_linux_x64.tar.gz/gitleaks.tar.gz/" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          rm gitleaks.tar.gz checksums.txt
+      - name: Scan history for secrets
+        run: ./gitleaks git --redact --no-banner -c .gitleaks.toml .
+      - uses: pnpm/action-setup@v4
+        with: { version: 11.5.2 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Fail on high or critical advisories
+        run: pnpm audit --audit-level high
