@@ -365,3 +365,49 @@ Verification: `pnpm dlx tsx --check scripts/capture-clips.ts`, web lint, typeche
 Keeper secret loading follow-up: `services/worker` accepts the JSON byte array in `KEEPER_KEYPAIR_JSON` and prefers it over `KEEPER_KEYPAIR_PATH`; an absent or empty secret falls back to the file path. Invalid key material and file-read failures return source-only errors without including key bytes. Deployment docs use shell file substitution so the local keypair contents are not echoed.
 
 Verification: worker tests, clippy, formatting and gitleaks passed; no keypair file or secret value was read or printed.
+
+## Phase 1 cleanup after the hackathon, 2026-12-17
+
+Done:
+
+- Dependency advisories. `pnpm audit` reported 1 low and 8 moderate, all in development or SDK transitive packages. Four overrides in `pnpm-workspace.yaml`, each with a comment naming its advisories:
+  - `jayson: ^5.1.0` fixes uuid (GHSA-w5hq-g745-h8pq) and stream-json (GHSA-528h-pc64-c93x, GHSA-hqr4-qq8f-hg3x, GHSA-mjw6-4jj6-33hc). Both came in through `@solana/web3.js > jayson 4`. stream-json 3 renamed the files jayson 4 requires, so overriding stream-json alone would break it. jayson 5 needs neither package, and its browser client, the one web3.js loads, behaves the same in a direct check.
+  - `mocha>glob: ^14.0.6`, `mocha>minimatch: ^11.0.8` and `mocha>diff: ^8.0.3` are scoped to mocha, so eslint keeps minimatch 3 and ts-node keeps diff 4. The advisories do not cover either.
+  - Result: `pnpm audit` reports no known vulnerabilities.
+- Deployment. Removed `fly.api.toml` and `fly.worker.toml`. Rewrote `docs/DEPLOY.md` for the real setup:
+  - API and worker on Railway: config file paths, Dockerfile builder, empty build and start commands, no domain on the worker.
+  - Web on Vercel: root `apps/web`, Config type for `NEXT_PUBLIC` variables.
+  - `WEB_ORIGIN` for CORS, Neon and Upstash.
+  - The page lists variable names only.
+- CI. A `security` job in `.github/workflows/ci.yml` runs on every push and pull request. It runs gitleaks 8.30.1 over the full history, after verifying the download against the release checksum file, and `pnpm audit --audit-level high`. It passed on its first run.
+- `/health` keeper status. The keeper object now has:
+  - `state`: `ok`, `degraded`, `low_balance`, `stale` or `never_ran`;
+  - `stale`: true when no cycle has finished in 15 minutes, measured on the database clock;
+  - `last_cycle_at`, `seconds_since_last_cycle`, `last_failed`, `balance_sol`;
+  - the existing counters.
+
+  Warnings name each problem. The response stays 200, so a stopped worker never fails the API's Railway health check. The test `health_reports_keeper_cycle_failures_balance_and_staleness` covers every state, including the 15 minute boundary. Against the Neon database locally, `/health` reported a cycle seconds old, 0 failed, 2.89 SOL and `stale: false`.
+
+Verification after each dependency change:
+
+| Check | Result |
+|---|---|
+| `pnpm install` | pass |
+| `pnpm typecheck` | pass |
+| `pnpm lint` | pass |
+| `pnpm test` | 30 passed |
+| `pnpm sdk:test` | 4 passed |
+| Anchor suite, strict and devnet builds | 11 passing in each, 6 registry and 5 vault tests |
+| `cargo test --workspace` | 60 passed |
+| `cargo fmt --check` | pass |
+| `cargo clippy -D warnings` | pass, on the API |
+| gitleaks on each commit before push | no leaks |
+
+Current state and open items:
+
+- **Program keypair missing.** `target/deploy/depth_registry-keypair.json`, the program keypair for `4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ`, is no longer on this machine. `target/` was cleared, and a search of the usual folders found no copy.
+  - `scripts/build-program.sh` refuses the keypair `anchor build` generated in its place, so `pnpm anchor:test` stops before the tests.
+  - The Anchor suite above ran with a local Solana 4.1.2 validator loading both built programs at their real ids, with no deploy.
+  - Upgrading the devnet program needs only the upgrade authority, which is present. A fresh deploy to the same id needs the original keypair back in `target/deploy`. The generated stand in must not be used for any deploy.
+- **Browser e2e step in CI.** The step has failed since before this phase because the workflow never runs `playwright install`. Lint, typecheck, unit tests, Rust and the security job pass.
+- **CLAUDE.md missing.** The file is not in the working tree. The standing rules were followed from the previous session.
