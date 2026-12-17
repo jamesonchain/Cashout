@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { AccuracyData } from "@/app/components/api";
 import { EmptyState } from "@/app/components/shared";
@@ -111,7 +112,7 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
           <tbody>
             {data.worst_samples.map((sample) => (
               <tr key={`${sample.mint}-${sample.size_usd}-${sample.quote_at}`}>
-                <th scope="row"><a href={`/token/${sample.mint}`}>{sample.symbol ?? shortAddress(sample.mint)}</a></th>
+                <th scope="row"><Link href={`/token/${sample.mint}`}>{sample.symbol ?? shortAddress(sample.mint)}</Link></th>
                 <td data-label="Sale" className="num">{wholeMoney(sample.size_usd)}</td>
                 <td data-label="We said" className="num">{money(sample.predicted_exit_usd)}</td>
                 <td data-label="Jupiter quoted" className="num">{money(sample.quoted_exit_usd)}</td>
