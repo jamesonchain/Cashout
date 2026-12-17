@@ -41,6 +41,7 @@ const server = createServer((request, response) => {
   const url = new URL(request.url, "http://127.0.0.1:8080");
   if (url.pathname === "/healthz") return json(response, { status: "ok" });
   if (url.pathname === `/v1/wallet/${wallet.address}`) return json(response, wallet);
+  if (/^\/v1\/token\/[^/]+$/.test(url.pathname)) return json(response, { mint: exit.mint, token_name: exit.token_name, token_symbol: exit.token_symbol, spot_price_usd: exit.spot_price_usd });
   if (url.pathname.startsWith("/v1/token/") && url.pathname.endsWith("/exit")) return json(response, exit);
   if (url.pathname.startsWith("/v1/token/") && url.pathname.endsWith("/curve")) return json(response, { mint, curve: depth.curve });
   if (url.pathname.startsWith("/v1/token/") && url.pathname.endsWith("/trades")) return json(response, { mint, pool_address: "mock", trades: [], source: "fixture" });
