@@ -20,3 +20,6 @@ overrides:
   # stream-json 3 renamed the files jayson 4 requires, so the fix is jayson 5,
   # which drops both packages and keeps the browser client web3.js uses.
   jayson: ^5.1.0
+  # Security: glob GHSA-3g3m-2fjr-6pw4 and GHSA-c6wh-w8c3-cv3g, through ts-mocha > mocha.
+  # Scoped to mocha so other packages keep the glob major they expect.
+  mocha>glob: ^14.0.6
