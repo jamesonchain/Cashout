@@ -26,3 +26,6 @@ overrides:
   # Security: minimatch GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4, through ts-mocha > mocha.
   # Scoped to mocha; eslint keeps minimatch 3, which these advisories do not cover.
   mocha>minimatch: ^11.0.8
+  # Security: diff GHSA-73rr-hh4g-fpgx, through ts-mocha > mocha. Scoped to mocha;
+  # ts-node keeps diff 4, which the advisory does not cover.
+  mocha>diff: ^8.0.3
