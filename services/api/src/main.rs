@@ -381,7 +381,19 @@ fn parse_number(value: Option<&str>) -> Option<f64> {
         .filter(|number| number.is_finite())
 }
 
-async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitResponse, ApiError> {
+/// CoinGecko's token record and its positive spot price, with the API's error codes.
+async fn priced_token(
+    state: &AppState,
+    mint: &str,
+) -> Result<
+    (
+        cashout_coingecko::ApiResponse<
+            cashout_coingecko::Resource<cashout_coingecko::TokenAttributes>,
+        >,
+        f64,
+    ),
+    ApiError,
+> {
     validate_mint(mint)?;
     let token = state
         .coingecko
@@ -402,6 +414,34 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
                 "CoinGecko returned no positive token price",
             )
         })?;
+    Ok((token, spot))
+}
+
+#[derive(Serialize)]
+struct TokenSummaryResponse {
+    mint: String,
+    token_name: String,
+    token_symbol: String,
+    spot_price_usd: f64,
+}
+
+/// Name, symbol and spot price only: one cached CoinGecko call, so a page header can render
+/// before the exit curve, which also reads pools and holders.
+async fn token_summary(
+    Path(mint): Path<String>,
+    State(state): State<AppState>,
+) -> Result<Json<TokenSummaryResponse>, ApiError> {
+    let (token, spot) = priced_token(&state, &mint).await?;
+    Ok(Json(TokenSummaryResponse {
+        mint,
+        token_name: token.data.attributes.name,
+        token_symbol: token.data.attributes.symbol,
+        spot_price_usd: spot,
+    }))
+}
+
+async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitResponse, ApiError> {
+    let (token, spot) = priced_token(state, mint).await?;
     let pools = state
         .coingecko
         .top_pools("solana", mint)
@@ -1484,7 +1524,7 @@ async fn build_registry(state: &AppState) -> Result<serde_json::Value, ApiError>
 }
 async fn docs() -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/discovery": {}, "/v1/registry": {}, "/v1/token/{mint}/trades": {}, "/v1/resolve/{address}": {} } }),
+        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/discovery": {}, "/v1/registry": {}, "/v1/token/{mint}/trades": {}, "/v1/resolve/{address}": {} } }),
     )
 }
 
@@ -1616,6 +1656,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/health", get(healthz))
         .route("/healthz", get(healthz))
         .route("/docs", get(docs))
+        .route("/v1/token/{mint}", get(token_summary))
         .route("/v1/token/{mint}/exit", get(token_exit))
         .route("/v1/token/{mint}/curve", get(token_curve))
         .route("/v1/token/{mint}/stream", get(token_stream))
