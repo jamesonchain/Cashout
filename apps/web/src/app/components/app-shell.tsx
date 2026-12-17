@@ -11,6 +11,7 @@ import dynamic from "next/dynamic";
 const CommandPalette = dynamic(() => import("./command-palette").then((module) => module.CommandPalette), { ssr: false });
 import { COINGECKO_API_URL, GITHUB_URL, NAV_ITEMS } from "./nav-items";
 import { NavSearch } from "./nav-search";
+import { RouteProgress } from "./route-progress";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -29,6 +30,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, []);
   return (
     <div className="app-chrome">
+      <RouteProgress />
       <a className="skip-link" href="#main">Skip to content</a>
       <header className="chrome-header">
         <Link className="wordmark" href="/">{APP_NAME}</Link>
