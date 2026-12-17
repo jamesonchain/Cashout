@@ -17,18 +17,29 @@ const PROBLEMS: Record<string, { title: string; message: string }> = {
   unavailable: { title: "We could not read this token right now.", message: "The data service did not answer. Try again in a moment." },
 };
 
-export function TokenProblem({ mint, code }: { mint: string; code: string }) {
+/** The problem as a header and message, for a page that is already streaming. */
+export function TokenProblemBody({ mint, code }: { mint: string; code: string }) {
   const problem = PROBLEMS[code] ?? PROBLEMS.unavailable;
   return (
-    <main className="token-page">
+    <>
       <header className="token-header">
         <p className="eyebrow">Token exit</p>
         <h1>{problem.title}</h1>
         {code !== "invalid_mint" ? <AddressChip address={mint} /> : null}
       </header>
       <ErrorState title={problem.title} message={problem.message} onRetry={code === "unavailable" ? () => window.location.reload() : undefined} />
-    </main>
+    </>
   );
+}
+
+export function TokenProblem({ mint, code }: { mint: string; code: string }) {
+  return <main className="token-page"><TokenProblemBody mint={mint} code={code} /></main>;
+}
+
+/** A failed exit read below a header that rendered: only the message, no second title. */
+export function TokenExitProblem({ code }: { code: string }) {
+  const problem = PROBLEMS[code] ?? PROBLEMS.unavailable;
+  return <ErrorState title={problem.title} message={problem.message} onRetry={code === "unavailable" ? () => window.location.reload() : undefined} />;
 }
 
 const WINDOWS = [
@@ -204,26 +215,52 @@ function TokenShareRow({ data }: { data: ExitData }) {
   return <div className="share-row"><a className="share-button" href={intent} target="_blank" rel="noreferrer">Share on X</a><CopyButton value={url} label="Copy link" /></div>;
 }
 
-export function TokenView({ data }: { data: ExitData }) {
-  const [size, setSize] = useState(() => Math.min(1000, data.curve[data.curve.length - 1]?.size_usd ?? 1000));
+export type TokenSummary = Pick<ExitData, "mint" | "token_name" | "token_symbol" | "spot_price_usd">;
+
+/** Name, symbol and spot price render first; confidence and flags stream into their slots. */
+export function TokenHeader({ summary, confidence, flags }: { summary: TokenSummary; confidence: React.ReactNode; flags: React.ReactNode }) {
+  return (
+    <header className="token-header">
+      <p className="eyebrow">Token exit</p>
+      <h1>{summary.token_name} <span>{summary.token_symbol}</span></h1>
+      <div className="token-meta">
+        <span className="spot"><span className="field-label">Spot</span><span className="num">{price(summary.spot_price_usd)}</span></span>
+        <AddressChip address={summary.mint} />
+        {confidence}
+      </div>
+      <CoinGeckoAttribution />
+      {flags}
+    </header>
+  );
+}
+
+export function TokenConfidence({ data }: { data: ExitData }) {
+  return <span className="muted-copy">Confidence {data.confidence} of 100</span>;
+}
+
+export function TokenFlags({ data }: { data: ExitData }) {
   const flags = useMemo(() => flagViews(data.flags), [data.flags]);
   return (
-    <main className="token-page">
-      <header className="token-header">
-        <p className="eyebrow">Token exit</p>
-        <h1>{data.token_name} <span>{data.token_symbol}</span></h1>
-        <div className="token-meta">
-          <span className="spot"><span className="field-label">Spot</span><span className="num">{price(data.spot_price_usd)}</span></span>
-          <AddressChip address={data.mint} />
-          <span className="muted-copy">Confidence {data.confidence} of 100</span>
-        </div>
-        <CoinGeckoAttribution />
-        <div className="flag-row" aria-label="Risk flags">
-          {flags.map((flag) => <FlagBadge key={flag.label} label={flag.label} tone={flag.tone} detail={flag.detail} />)}
-        </div>
-      </header>
+    <div className="flag-row" aria-label="Risk flags">
+      {flags.map((flag) => <FlagBadge key={flag.label} label={flag.label} tone={flag.tone} detail={flag.detail} />)}
+    </div>
+  );
+}
+
+/** The size slider, exit curve and time windows share one sale size. */
+export function TokenExit({ data }: { data: ExitData }) {
+  const [size, setSize] = useState(() => Math.min(1000, data.curve[data.curve.length - 1]?.size_usd ?? 1000));
+  return (
+    <>
       <Simulator data={data} size={size} onSize={setSize} />
       <TimeWindows data={data} size={size} />
+    </>
+  );
+}
+
+export function TokenDetails({ data }: { data: ExitData }) {
+  return (
+    <>
       <div className="token-grid">
         <Pools data={data} />
         <Holders data={data} />
@@ -231,6 +268,6 @@ export function TokenView({ data }: { data: ExitData }) {
       <LiveTrades mint={data.mint} symbol={data.token_symbol} />
       <TokenShareRow data={data} />
       <p className="source-note">Pools, prices, holders and trades from CoinGecko API. Authorities checked on Solana mainnet. Estimates only, not a quote.</p>
-    </main>
+    </>
   );
 }
