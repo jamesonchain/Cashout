@@ -14,6 +14,7 @@ export const metadata: Metadata = {
 
 const EXAMPLE_MINT = "6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump";
 const endpoints = [
+  ["GET /v1/token/{mint}", "Name, symbol and spot price"],
   ["GET /v1/token/{mint}/exit?size_usd=1000", "One sale estimate"],
   ["GET /v1/token/{mint}/curve?size_usd=1000", "Exit curve"],
   ["GET /v1/token/{mint}/trades", "Recent pool trades"],
