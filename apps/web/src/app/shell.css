@@ -97,3 +97,7 @@
 .cg-below-payslip{margin-top:-14px}
 .cg-ledger{margin:0 0 14px}
 .cg-pools{margin-top:12px}
+.route-progress{position:fixed;top:0;left:0;right:0;z-index:50;height:2px;background:var(--gain);transform:scaleX(0);transform-origin:left;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+.route-progress.active{opacity:1;transform:scaleX(.85);transition:opacity .05s,transform 6s cubic-bezier(.1,.7,.2,1)}
+.registry-skeleton{display:grid;gap:14px;margin-top:32px}
+@media(prefers-reduced-motion:reduce){.route-progress,.route-progress.active{transition:none}.route-progress.active{transform:scaleX(1)}}
