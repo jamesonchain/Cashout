@@ -1,8 +1,8 @@
 # Deploying Cashout
 
-Three pieces: the API and the worker on Fly.io, the web app on Vercel. Postgres (Neon) and Redis are managed services you already have. The registry program lives on Solana devnet; nothing here touches mainnet programs.
+Three services: the API and the worker on Railway, the web app on Vercel. Postgres is Neon and Redis is Upstash. The registry program lives on Solana devnet; nothing here touches mainnet programs.
 
-Never paste secret values into files, issues, logs or chat. Every command below uses placeholders; replace `<value>` in your own terminal only.
+This page lists variable names only. Set values in each dashboard. Never paste them into files, issues, logs or chat.
 
 ## 0. Check locally with Docker
 
@@ -10,79 +10,105 @@ Never paste secret values into files, issues, logs or chat. Every command below 
 docker compose up --build
 ```
 
-This starts Postgres, Redis, the API on port 8080, the worker and the web app on port 3000. Compose reads secret values from your local `.env`. The web server talks to the API at `http://api:8080` through `API_INTERNAL_URL`; the browser uses `NEXT_PUBLIC_API_URL` (`http://localhost:8080` by default). The keeper stays off unless `KEEPER_ENABLED=true` and a keypair are provided.
+This starts Postgres, Redis, the API on port 8080, the worker and the web app on port 3000. Compose reads values from your local `.env` (copy `.env.example` for the names). The web server reaches the API at `http://api:8080` through `API_INTERNAL_URL`; the browser uses `NEXT_PUBLIC_API_URL`. The keeper stays off unless `KEEPER_ENABLED=true` and a keypair is provided.
 
-Check: `curl localhost:8080/healthz` returns `{"status":"ok",...}` and `http://localhost:3000` loads.
+Check: `curl localhost:8080/health` returns `{"status":"ok",...}` and `http://localhost:3000` loads.
 
-## 1. API on Fly.io
+## 1. Data stores
 
-From the repository root:
+**Neon (Postgres).** Create a project and copy its pooled connection string into `DATABASE_URL` on both Railway services. The API runs the migrations in `migrations/` on start, so a fresh database needs nothing else.
 
-```sh
-fly apps create cashout-api
-fly secrets set -a cashout-api \
-  COINGECKO_API_KEY=<value> \
-  HELIUS_API_KEY=<value> \
-  SOLANA_RPC_URL=<value> \
-  REGISTRY_RPC_URL=<value> \
-  DATABASE_URL=<value> \
-  REDIS_URL=<value>
-fly deploy --config fly.api.toml
-```
+**Upstash (Redis).** Create a database and copy its TLS URL into `REDIS_URL` on both Railway services. Use the bare URL, starting with `rediss://`. Do not paste the `redis-cli` command Upstash shows next to it.
 
-- `SOLANA_RPC_URL` is a mainnet RPC, used for reads only.
-- `REGISTRY_RPC_URL` is a devnet RPC, used to read the depth registry.
-- `REDIS_URL` must be the bare URL, starting with `redis://` or `rediss://`.
+## 2. API on Railway
 
-The API runs migrations on start. The Fly health check calls `GET /healthz` every 15 seconds; the response also reports the keeper's balance and last cycle. One machine always stays up because the token stream is a WebSocket.
+Create a service from the GitHub repository, then in its settings:
 
-Check: `curl https://cashout-api.fly.dev/healthz`.
+| Setting | Value |
+|---|---|
+| Root Directory | empty (the repository root; the Dockerfile copies the whole workspace) |
+| Config File Path | `/services/api/railway.toml` |
+| Builder | Dockerfile, set by the config file (`deploy/Dockerfile.api`) |
+| Build Command | empty |
+| Start Command | empty; the config file and Dockerfile set it |
+| Networking | generate a public domain |
 
-## 2. Worker on Fly.io
+`services/api/railway.toml` sets the health check to `GET /health` and restarts on failure. Railway sets `PORT`; the API listens on it, and on 8080 when it is unset.
 
-The worker refreshes pool snapshots from CoinGecko and writes the devnet registry.
+Variables:
 
-```sh
-fly apps create cashout-worker
-fly secrets set -a cashout-worker \
-  COINGECKO_API_KEY=<value> \
-  REGISTRY_RPC_URL=<value> \
-  DATABASE_URL=<value> \
-  REDIS_URL=<value>
-fly secrets set -a cashout-worker KEEPER_KEYPAIR_JSON="$(<path/to/keeper-keypair.json)"
-fly deploy --config fly.worker.toml
-```
+| Name | Notes |
+|---|---|
+| `COINGECKO_API_KEY` | secret |
+| `HELIUS_API_KEY` | secret; optional, enables DAS wallet reads |
+| `SOLANA_RPC_URL` | mainnet RPC, reads only; secret if the URL holds a key |
+| `REGISTRY_RPC_URL` | devnet RPC for reading the depth registry |
+| `DATABASE_URL` | Neon, secret |
+| `REDIS_URL` | Upstash, secret |
+| `WEB_ORIGIN` | browser origins allowed by CORS, comma separated, no trailing slash |
 
-`KEEPER_KEYPAIR_JSON` holds the keypair's JSON byte array, so no key file is baked into the image. The `$(<path/to/keeper-keypair.json)` form reads it from your disk without echoing it. Use the devnet keeper wallet only, never a wallet that holds mainnet funds. If the secret is absent or empty, the worker falls back to `KEEPER_KEYPAIR_PATH`.
+`WEB_ORIGIN` must hold the Vercel production domain and any custom domain. Localhost is always allowed. Without it the browser cannot call the API, while server rendered pages still work.
 
-Non secret settings live in `fly.worker.toml`: a five minute interval, a 0.05 SOL balance floor and the top 100 tokens. The worker serves `GET /healthz` on port 8081 for Fly's check. It returns 503 when three keeper cycles in a row have not finished, and Fly then restarts the machine. When the keeper balance falls below the floor, the worker stops sending and the API `/healthz` reports `low_balance`.
+Check: `curl https://<api domain>/health` is 200 and `/v1/registry` lists accounts.
 
-Check: `fly logs -a cashout-worker` shows `keeper: cycle=...` lines, and the API `/healthz` shows a recent `last_cycle_at`.
+## 3. Worker on Railway
 
-## 3. Web on Vercel
+The worker ingests pool snapshots from CoinGecko and, when enabled, signs devnet registry updates. Create a second service from the same repository:
 
-1. Import the GitHub repository in Vercel.
-2. Set **Root Directory** to `apps/web`. Keep "Include files outside the root directory" on, because the app uses the pnpm workspace lockfile at the repository root. `apps/web/vercel.json` sets the framework, the frozen lockfile install and the build command.
-3. Add these environment variables in the Vercel dashboard (Production and Preview):
+| Setting | Value |
+|---|---|
+| Root Directory | empty |
+| Config File Path | `/services/worker/railway.toml` |
+| Builder | Dockerfile, set by the config file (`deploy/Dockerfile.worker`). If Railway still picks Railpack, add the variable `RAILWAY_DOCKERFILE_PATH=deploy/Dockerfile.worker` |
+| Build Command | empty |
+| Start Command | empty |
+| Networking | no public domain; the worker serves no public traffic |
 
-| Name | Value | Exposed to the browser |
+The config restarts the worker whenever it exits.
+
+Variables:
+
+| Name | Notes |
+|---|---|
+| `REGISTRY_RPC_URL` | devnet RPC; required |
+| `DATABASE_URL` | Neon; required, secret |
+| `REDIS_URL` | Upstash; required, secret |
+| `COINGECKO_API_KEY` | secret; without it pool ingest is skipped |
+| `KEEPER_ENABLED` | `true` to sign registry updates |
+| `KEEPER_KEYPAIR_JSON` | secret; the devnet keeper keypair as its JSON byte array |
+| `KEEPER_INTERVAL_SECONDS` | optional, default 300 |
+| `KEEPER_MIN_BALANCE_LAMPORTS` | optional; below this balance the keeper stops sending |
+| `INGEST_MAX_TOKENS` | optional, default 100 |
+| `WORKER_HEALTH_PORT` | optional; serves a private `/healthz` for the worker |
+
+The worker refuses to start without the three required variables and names the missing ones in its log, never their values. Use the devnet keeper wallet only, never a wallet that holds mainnet funds. If `KEEPER_KEYPAIR_JSON` is empty, the worker falls back to `KEEPER_KEYPAIR_PATH`.
+
+Check: the deploy logs show `keeper: cycle=...` lines, and the API `/health` reports a recent `keeper.last_cycle_at`.
+
+## 4. Web on Vercel
+
+1. Import the GitHub repository.
+2. Set Root Directory to `apps/web` and keep "Include files outside the root directory" on, because the app uses the workspace lockfile at the repository root. `apps/web/vercel.json` sets the framework, the frozen lockfile install and the build command.
+3. Add the variables below for Production and Preview.
+
+| Name | Type | Notes |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | `https://cashout-api.fly.dev` | yes, it is a public address |
-| `NEXT_PUBLIC_SITE_URL` | the Vercel or custom domain, for share links and metadata | yes |
-| `DEMO_WALLET` | optional public wallet address shown on the landing page | no, read on the server |
-| `API_INTERNAL_URL` | optional; leave unset on Vercel, where the public API URL is used | no |
+| `NEXT_PUBLIC_API_URL` | Config | the API's public Railway URL |
+| `NEXT_PUBLIC_SITE_URL` | Config | the Vercel or custom domain, for share links and metadata |
+| `DEMO_WALLET` | Config, optional | a public wallet shown on the landing page; read on the server |
+| `API_INTERNAL_URL` | leave unset | Docker only |
 
-The web app needs no API key. CoinGecko, Helius, database and Redis credentials stay on Fly. Only two variables carry the `NEXT_PUBLIC` prefix, and both are public URLs.
+`NEXT_PUBLIC` variables are built into the browser bundle, so they must be the Config type and hold public addresses only. The web app needs no API key. CoinGecko, Helius, database and Redis credentials stay on Railway.
 
-4. Deploy, then add the Vercel domain to `NEXT_PUBLIC_SITE_URL` and redeploy so share images use it.
+4. Deploy. Then put the Vercel domain in `NEXT_PUBLIC_SITE_URL` on Vercel and in `WEB_ORIGIN` on the API, and redeploy both.
 
-## 4. Verify before announcing
+## 5. Verify
 
-- API: `/healthz` is 200 and `/v1/registry` lists accounts.
-- Worker: a keeper cycle appears in `fly logs` within ten minutes.
+- API: `/health` is 200 and `/v1/registry` lists accounts.
+- Worker: a keeper cycle appears in the Railway logs within ten minutes.
 - Web: the landing page, `/accuracy`, `/registry` and a `/token/<mint>` page load, and the footer status line says the API is online.
-- Secrets: build the web app with the production `NEXT_PUBLIC_*` values and search `apps/web/.next/static` for every server only variable name and key header; run `gitleaks` on the repository before each push.
+- Secrets: run gitleaks before each push. Before a release, build the web app with the production `NEXT_PUBLIC` values and search `apps/web/.next/static` for every server only variable name.
 
 ## Rollback
 
-`fly releases -a <app>` then `fly deploy --image <previous image> -a <app>`. On Vercel, promote the previous deployment.
+Railway: open the service's Deployments tab and redeploy the previous deployment. Vercel: promote the previous deployment.
