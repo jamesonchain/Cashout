@@ -35,6 +35,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <header className="chrome-header">
         <Link className="wordmark" href="/">{APP_NAME}</Link>
         <nav className="chrome-links" aria-label="Main navigation">
+          {/* Prefetch stays on (the default): static routes prefetch in full, dynamic routes down to
+              their loading.tsx, so a click shows the next page or its loading state at once. */}
           {NAV_ITEMS.map((item) => {
             const current = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
             return <Link key={item.href} href={item.href} aria-current={current ? "page" : undefined}>{item.label}</Link>;

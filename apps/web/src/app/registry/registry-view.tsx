@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getApi, RegistryData, RegistryToken } from "@/app/components/api";
 import { CopyButton, EmptyState, ErrorState } from "@/app/components/shared";
@@ -38,7 +39,7 @@ function Row({ token, now }: { token: RegistryToken; now: number | null }) {
   return (
     <tr>
       <th scope="row">
-        <a href={`/token/${token.mint}`}><strong>{name}</strong><small>{token.name ?? shortAddress(token.mint, 6)}</small></a>
+        <Link href={`/token/${token.mint}`}><strong>{name}</strong><small>{token.name ?? shortAddress(token.mint, 6)}</small></Link>
       </th>
       {depth ? (
         <>
