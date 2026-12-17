@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getApi, RegistryData, RegistryToken } from "@/app/components/api";
 import { CopyButton, EmptyState, ErrorState } from "@/app/components/shared";
+import { usePrefetchRoutes } from "@/app/components/use-prefetch-routes";
 import { timeAgo } from "@/lib/accuracy";
 import { shortAddress } from "@/lib/address";
 import { compactMoney } from "@/lib/format";
@@ -70,6 +71,7 @@ export function RegistryView({ initial }: { initial: RegistryData | null }) {
     return () => { active = false; window.clearInterval(poll); window.clearInterval(tick); };
   }, []);
   const tokens = useMemo(() => [...(data?.tokens ?? [])].sort((left, right) => (right.onchain?.max_clean_exit_usd ?? -1) - (left.onchain?.max_clean_exit_usd ?? -1)), [data]);
+  usePrefetchRoutes(tokens.map((token) => `/token/${token.mint}`));
   const live = tokens.filter((token) => token.onchain).length;
   const keeper = data?.keeper;
   return (
