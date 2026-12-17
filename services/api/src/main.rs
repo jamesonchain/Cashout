@@ -565,43 +565,87 @@ struct KeeperStatus {
     transactions: i32,
     priority_fee_micro_lamports: i64,
     last_error: Option<String>,
+    /// Seconds between the last cycle and the database clock, so the API host clock does not matter.
+    seconds_since_last_cycle: i64,
 }
 
+/// A keeper cycle older than this marks the keeper stale. Three missed five minute cycles.
+const KEEPER_STALE_AFTER_SECONDS: i64 = 15 * 60;
+
 async fn keeper_status(db: &PgPool) -> Option<KeeperStatus> {
-    sqlx::query_as::<_, KeeperStatus>("SELECT authority, balance_lamports, min_balance_lamports, low_balance, last_cycle_at::text AS last_cycle_at, tracked, planned, skipped_unchanged, confirmed, failed, transactions, priority_fee_micro_lamports, last_error FROM keeper_status WHERE id = 1")
+    sqlx::query_as::<_, KeeperStatus>("SELECT authority, balance_lamports, min_balance_lamports, low_balance, last_cycle_at::text AS last_cycle_at, tracked, planned, skipped_unchanged, confirmed, failed, transactions, priority_fee_micro_lamports, last_error, GREATEST(0, EXTRACT(EPOCH FROM now() - last_cycle_at))::bigint AS seconds_since_last_cycle FROM keeper_status WHERE id = 1")
         .fetch_optional(db)
         .await
         .ok()
         .flatten()
 }
 
-/// Always 200 while the API runs. Reports the registry keeper, including a low balance.
+/// Always 200 while the API runs, so a stopped keeper never restarts the API. The keeper's
+/// state is reported in the body: last cycle time, last failed count, balance and a stale flag.
 async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let keeper = keeper_status(&state.db).await;
-    let warnings: Vec<&str> = keeper
-        .as_ref()
-        .filter(|status| status.low_balance)
-        .map(|_| vec!["keeper balance is low; registry updates are paused"])
-        .unwrap_or_default();
-    Json(serde_json::json!({
+    Json(health_body(keeper_status(&state.db).await.as_ref()))
+}
+
+fn health_body(keeper: Option<&KeeperStatus>) -> serde_json::Value {
+    let Some(status) = keeper else {
+        return serde_json::json!({
+            "status": "ok",
+            "warnings": ["keeper has never reported a cycle"],
+            "keeper": {
+                "state": "never_ran",
+                "stale": true,
+                "last_cycle_at": null,
+                "seconds_since_last_cycle": null,
+                "last_failed": null,
+                "balance_sol": null,
+            },
+        });
+    };
+    let stale = status.seconds_since_last_cycle > KEEPER_STALE_AFTER_SECONDS;
+    let mut warnings = Vec::new();
+    if stale {
+        warnings.push("keeper has not completed a cycle in 15 minutes".to_owned());
+    }
+    if status.low_balance {
+        warnings.push("keeper balance is low; registry updates are paused".to_owned());
+    }
+    if status.failed > 0 {
+        warnings.push(format!(
+            "last keeper cycle had {} failed updates",
+            status.failed
+        ));
+    }
+    let keeper_state = if stale {
+        "stale"
+    } else if status.low_balance {
+        "low_balance"
+    } else if status.failed > 0 {
+        "degraded"
+    } else {
+        "ok"
+    };
+    serde_json::json!({
         "status": "ok",
         "warnings": warnings,
-        "keeper": keeper.map(|status| serde_json::json!({
-            "authority": status.authority,
+        "keeper": {
+            "state": keeper_state,
+            "stale": stale,
+            "last_cycle_at": status.last_cycle_at,
+            "seconds_since_last_cycle": status.seconds_since_last_cycle,
+            "last_failed": status.failed,
             "balance_sol": status.balance_lamports as f64 / 1e9,
             "min_balance_sol": status.min_balance_lamports as f64 / 1e9,
             "low_balance": status.low_balance,
-            "last_cycle_at": status.last_cycle_at,
+            "authority": status.authority,
             "tracked": status.tracked,
             "planned": status.planned,
             "skipped_unchanged": status.skipped_unchanged,
             "confirmed": status.confirmed,
-            "failed": status.failed,
             "transactions": status.transactions,
             "priority_fee_micro_lamports": status.priority_fee_micro_lamports,
             "last_error": status.last_error,
-        })),
-    }))
+        },
+    })
 }
 async fn token_exit(
     Path(mint): Path<String>,
@@ -1609,6 +1653,63 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn keeper(seconds_since_last_cycle: i64, failed: i32, low_balance: bool) -> KeeperStatus {
+        KeeperStatus {
+            authority: "keeper".to_owned(),
+            balance_lamports: 1_250_000_000,
+            min_balance_lamports: 50_000_000,
+            low_balance,
+            last_cycle_at: "2026-12-17 00:00:00+00".to_owned(),
+            tracked: 51,
+            planned: 3,
+            skipped_unchanged: 48,
+            confirmed: 3 - failed,
+            failed,
+            transactions: 1,
+            priority_fee_micro_lamports: 1_000,
+            last_error: None,
+            seconds_since_last_cycle,
+        }
+    }
+
+    #[test]
+    fn health_reports_keeper_cycle_failures_balance_and_staleness() {
+        let fresh = health_body(Some(&keeper(120, 0, false)));
+        assert_eq!(fresh["status"], "ok");
+        assert_eq!(fresh["keeper"]["state"], "ok");
+        assert_eq!(fresh["keeper"]["stale"], false);
+        assert_eq!(fresh["keeper"]["last_cycle_at"], "2026-12-17 00:00:00+00");
+        assert_eq!(fresh["keeper"]["seconds_since_last_cycle"], 120);
+        assert_eq!(fresh["keeper"]["last_failed"], 0);
+        assert_eq!(fresh["keeper"]["balance_sol"], 1.25);
+        assert_eq!(fresh["warnings"].as_array().unwrap().len(), 0);
+
+        let at_limit = health_body(Some(&keeper(KEEPER_STALE_AFTER_SECONDS, 0, false)));
+        assert_eq!(at_limit["keeper"]["stale"], false);
+
+        let stale = health_body(Some(&keeper(KEEPER_STALE_AFTER_SECONDS + 1, 0, false)));
+        assert_eq!(stale["status"], "ok");
+        assert_eq!(stale["keeper"]["state"], "stale");
+        assert_eq!(stale["keeper"]["stale"], true);
+
+        let failing = health_body(Some(&keeper(60, 2, false)));
+        assert_eq!(failing["keeper"]["state"], "degraded");
+        assert_eq!(failing["keeper"]["last_failed"], 2);
+        assert_eq!(
+            failing["warnings"][0],
+            "last keeper cycle had 2 failed updates"
+        );
+
+        let broke = health_body(Some(&keeper(60, 0, true)));
+        assert_eq!(broke["keeper"]["state"], "low_balance");
+
+        let never = health_body(None);
+        assert_eq!(never["status"], "ok");
+        assert_eq!(never["keeper"]["state"], "never_ran");
+        assert_eq!(never["keeper"]["stale"], true);
+        assert!(never["keeper"]["last_cycle_at"].is_null());
+    }
     #[test]
     fn cors_allows_web_origin_and_localhost_only() {
         let origins = parse_origins(Some(" https://cashout.vercel.app/ , https://cashout.app "));

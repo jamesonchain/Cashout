@@ -104,7 +104,7 @@ Check: the deploy logs show `keeper: cycle=...` lines, and the API `/health` rep
 
 ## 5. Verify
 
-- API: `/health` is 200 and `/v1/registry` lists accounts.
+- API: `/health` is 200, `/v1/registry` lists accounts, and `keeper.stale` is false once the worker has run. `/health` stays 200 when the keeper is stale, so a stopped worker never restarts the API; read `keeper.state` (`ok`, `degraded`, `low_balance`, `stale` or `never_ran`) and `warnings`.
 - Worker: a keeper cycle appears in the Railway logs within ten minutes.
 - Web: the landing page, `/accuracy`, `/registry` and a `/token/<mint>` page load, and the footer status line says the API is online.
 - Secrets: run gitleaks before each push. Before a release, build the web app with the production `NEXT_PUBLIC` values and search `apps/web/.next/static` for every server only variable name.
