@@ -21,6 +21,3 @@ test-ledger/
 *.tsbuildinfo
 services/**/fixtures/*.json
 crates/**/proptest-regressions/
-
-# Local agent instructions
-CLAUDE.md
