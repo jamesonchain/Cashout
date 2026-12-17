@@ -23,3 +23,6 @@ overrides:
   # Security: glob GHSA-3g3m-2fjr-6pw4 and GHSA-c6wh-w8c3-cv3g, through ts-mocha > mocha.
   # Scoped to mocha so other packages keep the glob major they expect.
   mocha>glob: ^14.0.6
+  # Security: minimatch GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4, through ts-mocha > mocha.
+  # Scoped to mocha; eslint keeps minimatch 3, which these advisories do not cover.
+  mocha>minimatch: ^11.0.8
