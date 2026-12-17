@@ -411,3 +411,29 @@ Current state and open items:
   - Upgrading the devnet program needs only the upgrade authority, which is present. A fresh deploy to the same id needs the original keypair back in `target/deploy`. The generated stand in must not be used for any deploy.
 - **Browser e2e step in CI.** The step has failed since before this phase because the workflow never runs `playwright install`. Lint, typecheck, unit tests, Rust and the security job pass.
 - **CLAUDE.md missing.** The file is not in the working tree. The standing rules were followed from the previous session.
+
+## Navigation and cache pass, 2026-12-17
+
+Measured with Playwright from Lagos against cashout-three.vercel.app, before and after.
+
+| What | Before | After |
+|---|---|---|
+| Nav click to new URL, /accuracy | 5,582 ms | 128 to 162 ms |
+| Nav click to new URL, /registry | 3,708 ms | 51 ms |
+| Token page header (first visit) | with the curve, blocked | 0.8 to 1.3 s, curve streams after |
+| Token page repeat visit within 60 s | about 820 ms | 37 to 43 ms |
+| Lower registry row click to new URL | 250 to 850 ms | 87 to 117 ms once prefetch is done (about 4 s after load) |
+| Landing hero showing $000,000 | 2.7 s to 10.8 s | never |
+
+Changes:
+- `/accuracy` and `/registry` have a `loading.tsx`, and a route progress bar starts on every internal click.
+- Token links on accuracy and registry are Next links.
+- New `GET /v1/token/{mint}` lets the token header stream before the exit curve, pools and holders, which load in their own Suspense blocks.
+- The hero renders the real paper value from the server, and its count up no longer waits for GSAP.
+- `experimental.staleTimes.dynamic = 60` keeps visited dynamic pages in the client router cache for a minute. The 60 second data cache was already shared on Vercel: repeat server renders were about 820 ms, against 2.1 to 2.6 s the first time. The remaining cost was the round trip to the function, which the client cache removes.
+- The registry and accuracy pages prefetch every token route while idle, as AUTO prefetches down to `loading.tsx`, so no exit data is fetched. `router.prefetch` defaults to FULL, so the kind is set explicitly.
+- CI installs the Playwright browser, and the e2e suite runs and passes in CI.
+
+Limits:
+- A row clicked within about 4 seconds of opening the registry may still wait 300 to 400 ms for its prefetch.
+- A first visit to a token by anyone still pays the API time, about 1.6 to 2.6 s for the curve.
