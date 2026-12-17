@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import type { AccuracyData } from "@/app/components/api";
 import { EmptyState } from "@/app/components/shared";
+import { usePrefetchRoutes } from "@/app/components/use-prefetch-routes";
 import { binByTime, groupRuns, parseTime, sizeOrder, timeAgo } from "@/lib/accuracy";
 import { shortAddress } from "@/lib/address";
 import { bps, bpsInWords, money, wholeMoney } from "@/lib/format";
@@ -46,6 +47,7 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
   const bins = useMemo(() => binByTime(data.samples_detail, 5), [data.samples_detail]);
   const days = useMemo(() => new Set(data.samples_detail.map((sample) => utcDay(parseTime(sample.quote_at)))).size, [data.samples_detail]);
   const tokens = useMemo(() => new Set(data.samples_detail.map((sample) => sample.mint)).size, [data.samples_detail]);
+  usePrefetchRoutes(data.worst_samples.map((sample) => `/token/${sample.mint}`));
   const sizeRows: BarRow[] = Object.entries(data.by_size_bucket).sort(([left], [right]) => sizeOrder(left, right)).map(([label, metric]) => ({ label: `${label} sale`, count: metric.count, median: metric.median_abs_error_bps, p90: metric.p90_abs_error_bps }));
   const dexRows: BarRow[] = Object.entries(data.by_dex).sort(([, left], [, right]) => right.count - left.count).map(([label, metric]) => ({ label, count: metric.count, median: metric.median_abs_error_bps, p90: metric.p90_abs_error_bps }));
   const lastRun = data.last_run_at ? parseTime(data.last_run_at) : null;
