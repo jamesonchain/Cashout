@@ -14,6 +14,9 @@ import { Ribbon } from "./ribbon";
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 const COUNT_UP_SECONDS = 1.2;
+// The server renders the real paper value. If the page hydrates later than this after the first
+// paint, the reader has already seen the number, so it stays instead of dropping back to zero.
+const LATE_HYDRATION_MS = 1_000;
 
 /**
  * In Geist Mono a comma or point takes a full digit cell, so "$139,891" read as "$139 , 891".
@@ -43,7 +46,7 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
   const scene = useRef<HTMLElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const counter = useRef<HTMLSpanElement>(null);
-  const counterValue = useRef({ value: 0 });
+  const counterValue = useRef({ value: demo.wallet.paper_total_usd });
   const stampAnchors = useRef<(HTMLDivElement | null)[]>([]);
   const stamps = useRef<(HTMLDivElement | null)[]>([]);
   const rowAnchors = useRef<(HTMLDivElement | null)[]>([]);
@@ -53,11 +56,11 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
   const timeline = useRef<gsap.core.Timeline | null>(null);
   const replaying = useRef(false);
   const lib = useGsap(!reduced);
-  // The counter always shows the shape of the paper value, starting as zeros, so its width never
-  // changes while it counts. That keeps the largest paint stable for Largest Contentful Paint.
+  // First paint shows the real paper value from the server, never placeholder zeros. While it
+  // counts, the counter keeps the shape of that value, so its width never changes.
   const template = useRef(money(demo.wallet.paper_total_usd));
   const takeHome = useRef(demo.wallet.take_home_total_usd);
-  const [counterText, setCounterText] = useState(() => (reduced ? money(demo.wallet.take_home_total_usd) : odometer(template.current, 0)));
+  const [counterText, setCounterText] = useState(() => (reduced ? money(demo.wallet.take_home_total_usd) : template.current));
 
   const write = (value: number) => {
     counterValue.current.value = value;
@@ -119,16 +122,27 @@ export function Melt({ demo, progressRef, reduced }: { demo: DemoData; progressR
     };
   }, [reduced, steps, lib]);
 
-  // Count up from zero to the paper value on first view.
+  // Count up from zero to the paper value as soon as the page is interactive. This needs no
+  // GSAP, so it never waits for the motion chunk to download.
   useEffect(() => {
-    if (reduced || !lib) return;
-    const { gsap } = lib;
+    if (reduced) return;
+    const paint = performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? 0;
+    if (performance.now() - paint > LATE_HYDRATION_MS) return;
+    const target = shown.wallet.paper_total_usd;
+    let frame = 0;
+    let started: number | null = null;
+    const step = (time: number) => {
+      started ??= time;
+      const t = Math.min(1, (time - started) / (COUNT_UP_SECONDS * 1000));
+      write(target * (1 - (1 - t) * (1 - t)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
     write(0);
-    const tween = gsap.to(counterValue.current, { value: shown.wallet.paper_total_usd, duration: COUNT_UP_SECONDS, ease: "power2.out", onUpdate: () => write(counterValue.current.value) });
-    return () => { tween.kill(); };
+    frame = requestAnimationFrame(step);
+    return () => { cancelAnimationFrame(frame); write(target); };
     // Only the first mount counts up; replays run their own sequence.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reduced, lib]);
+  }, [reduced]);
 
   useEffect(() => {
     if (reduced) setCounterText(money(shown.wallet.take_home_total_usd));
