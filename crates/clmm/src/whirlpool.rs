@@ -64,6 +64,61 @@ impl Whirlpool {
     }
 }
 
+/// sha256("account:TickArray")[..8]: the fixed tick array.
+pub const FIXED_TICK_ARRAY_DISCRIMINATOR: [u8; 8] = [69, 97, 189, 190, 110, 7, 66, 187];
+/// sha256("account:DynamicTickArray")[..8].
+pub const DYNAMIC_TICK_ARRAY_DISCRIMINATOR: [u8; 8] = [17, 216, 246, 142, 225, 199, 218, 56];
+/// Ticks per array, TICK_ARRAY_SIZE.
+pub const TICK_ARRAY_SIZE: i32 = 88;
+/// Tick::LEN in a fixed array: initialized (1), liquidity_net (16), liquidity_gross (16),
+/// two fee growths (32) and three reward growths (48).
+const FIXED_TICK_LEN: usize = 113;
+/// DynamicTickData::LEN, after a one byte Borsh enum tag.
+const DYNAMIC_TICK_DATA_LEN: usize = 112;
+
+/// The initialized ticks in one tick array, with their liquidity_net.
+pub fn decode_tick_array(
+    data: &[u8],
+    tick_spacing: u16,
+) -> Result<(i32, Vec<crate::concentrated::TickLiquidity>), DecodeError> {
+    use crate::bytes::{i128_at, u8_at};
+    use crate::concentrated::TickLiquidity;
+    let spacing = i32::from(tick_spacing);
+    let start = i32_at(data, 8)?;
+    let mut ticks = Vec::new();
+    if expect_discriminator(data, FIXED_TICK_ARRAY_DISCRIMINATOR).is_ok() {
+        // start_tick_index (4), then 88 packed ticks, then the whirlpool key.
+        for index in 0..TICK_ARRAY_SIZE as usize {
+            let offset = 12 + index * FIXED_TICK_LEN;
+            if u8_at(data, offset)? == 1 {
+                ticks.push(TickLiquidity {
+                    tick: start + index as i32 * spacing,
+                    liquidity_net: i128_at(data, offset + 1)?,
+                });
+            }
+        }
+    } else {
+        expect_discriminator(data, DYNAMIC_TICK_ARRAY_DISCRIMINATOR)?;
+        // start_tick_index (4), whirlpool (32), tick_bitmap (16), then 88 Borsh DynamicTick
+        // values: a tag byte, followed by 112 bytes of data when the tag is 1 (Initialized).
+        let mut offset = 8 + 4 + 32 + 16;
+        for index in 0..TICK_ARRAY_SIZE {
+            match u8_at(data, offset)? {
+                0 => offset += 1,
+                1 => {
+                    ticks.push(TickLiquidity {
+                        tick: start + index * spacing,
+                        liquidity_net: i128_at(data, offset + 1)?,
+                    });
+                    offset += 1 + DYNAMIC_TICK_DATA_LEN;
+                }
+                _ => return Err(DecodeError::Invalid("dynamic tick tag")),
+            }
+        }
+    }
+    Ok((start, ticks))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,6 +168,61 @@ mod tests {
         let at_tick = 1.0001_f64.powi(pool.tick_current_index);
         assert!(price >= at_tick && price < at_tick * 1.0001);
         assert!(pool.fee_fraction() > 0.0 && pool.fee_fraction() < 0.01);
+    }
+
+    #[test]
+    fn decodes_the_recorded_tick_arrays() {
+        let json = fixture::load("whirlpool-Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE.json");
+        let pool = Whirlpool::decode(&fixture::account(&json, "/pool_data")).expect("pool");
+        let arrays = json["tick_arrays"].as_array().expect("arrays");
+        let mut net: i128 = 0;
+        let mut initialized = 0;
+        for (index, array) in arrays.iter().enumerate() {
+            if array["data"].is_null() {
+                continue;
+            }
+            let data = fixture::account(&json, &format!("/tick_arrays/{index}/data"));
+            let (start, ticks) = decode_tick_array(&data, pool.tick_spacing).expect("tick array");
+            assert_eq!(
+                i64::from(start),
+                array["start_tick_index"].as_i64().expect("start")
+            );
+            for tick in &ticks {
+                assert_eq!((tick.tick - start) % i32::from(pool.tick_spacing), 0);
+            }
+            initialized += ticks.len();
+            net += ticks.iter().map(|tick| tick.liquidity_net).sum::<i128>();
+        }
+        assert!(initialized > 10, "a busy pool has many initialized ticks");
+        // Liquidity added below the price is removed above it, so the nets across the fetched
+        // range stay well inside the total liquidity scale.
+        assert!(net.unsigned_abs() < pool.liquidity * 1000);
+    }
+
+    #[test]
+    fn decodes_a_dynamic_tick_array() {
+        let mut data = DYNAMIC_TICK_ARRAY_DISCRIMINATOR.to_vec();
+        data.extend((-704_i32).to_le_bytes());
+        data.extend([0_u8; 32 + 16]);
+        for index in 0..TICK_ARRAY_SIZE {
+            if index == 3 {
+                data.push(1);
+                let mut tick = [0_u8; DYNAMIC_TICK_DATA_LEN];
+                tick[..16].copy_from_slice(&(-5_000_i128).to_le_bytes());
+                data.extend(tick);
+            } else {
+                data.push(0);
+            }
+        }
+        let (start, ticks) = decode_tick_array(&data, 8).expect("dynamic");
+        assert_eq!(start, -704);
+        assert_eq!(
+            ticks,
+            vec![crate::concentrated::TickLiquidity {
+                tick: -680,
+                liquidity_net: -5_000
+            }]
+        );
     }
 
     #[test]
