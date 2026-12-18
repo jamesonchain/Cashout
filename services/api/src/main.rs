@@ -1419,12 +1419,20 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
     }))
 }
 /// Median and p90 error by venue, pool type and size bucket over every accepted sample.
+#[derive(Deserialize)]
+struct BreakdownQuery {
+    /// Only samples made by this model version, for example `v2-exit-pairs`.
+    model: Option<String>,
+}
+
 async fn accuracy_breakdown(
+    Query(query): Query<BreakdownQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<breakdown::Breakdown>, ApiError> {
     let rows = sqlx::query_as::<_, breakdown::Row>(
-        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0",
+        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0 AND ($1::text IS NULL OR model_version = $1)",
     )
+    .bind(query.model.filter(|model| !model.is_empty()))
     .fetch_all(&state.db)
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?;
