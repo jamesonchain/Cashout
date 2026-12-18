@@ -1,6 +1,6 @@
 //! Accuracy broken down by venue, pool type and size, to find where the error comes from.
 
-use crate::stats::{Metric, metric};
+use crate::stats::{Metric, median_signed, metric};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -72,6 +72,8 @@ pub struct Row {
     pub dex: String,
     pub main_pool_dex: Option<String>,
     pub error_bps: i32,
+    /// (estimate - quote) / quote in basis points: positive when the engine promised too much.
+    pub signed_error_bps: f64,
 }
 
 #[derive(Serialize)]
@@ -84,6 +86,8 @@ pub struct Breakdown {
     pub by_pool_type: BTreeMap<PoolType, Metric>,
     pub by_size_bucket: BTreeMap<String, Metric>,
     pub by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, Metric>>,
+    /// Median signed error per pool type and size: the direction the engine is off.
+    pub bias_by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, f64>>,
 }
 
 fn summarize<K: Ord>(groups: BTreeMap<K, Vec<f64>>) -> BTreeMap<K, Metric> {
@@ -100,6 +104,7 @@ pub fn breakdown(rows: &[Row]) -> Breakdown {
     let mut by_type: BTreeMap<PoolType, Vec<f64>> = BTreeMap::new();
     let mut by_size: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut by_type_size: BTreeMap<PoolType, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    let mut signed: BTreeMap<PoolType, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
     let mut with_main_pool = 0;
     for row in rows {
         let error = f64::from(row.error_bps);
@@ -114,6 +119,12 @@ pub fn breakdown(rows: &[Row]) -> Breakdown {
             .entry(row.size_bucket.clone())
             .or_default()
             .push(error);
+        signed
+            .entry(pool_type)
+            .or_default()
+            .entry(row.size_bucket.clone())
+            .or_default()
+            .push(row.signed_error_bps);
         by_type_size
             .entry(pool_type)
             .or_default()
@@ -131,6 +142,16 @@ pub fn breakdown(rows: &[Row]) -> Breakdown {
         by_pool_type_and_size: by_type_size
             .into_iter()
             .map(|(pool_type, sizes)| (pool_type, summarize(sizes)))
+            .collect(),
+        bias_by_pool_type_and_size: signed
+            .into_iter()
+            .map(|(pool_type, sizes)| {
+                let medians = sizes
+                    .into_iter()
+                    .map(|(size, values)| (size, median_signed(&values)))
+                    .collect();
+                (pool_type, medians)
+            })
             .collect(),
     }
 }
@@ -181,6 +202,7 @@ mod tests {
             dex: dex.to_owned(),
             main_pool_dex: main.map(str::to_owned),
             error_bps: error,
+            signed_error_bps: f64::from(-error),
         }
     }
 
@@ -204,6 +226,10 @@ mod tests {
         assert_eq!(
             result.by_pool_type_and_size[&PoolType::ConstantProduct]["$100,000"].count,
             2
+        );
+        assert_eq!(
+            result.bias_by_pool_type_and_size[&PoolType::ConstantProduct]["$100,000"],
+            -900.0
         );
         let json = serde_json::to_value(&result).expect("serializes");
         assert_eq!(json["by_pool_type"]["concentrated"]["count"], 2);

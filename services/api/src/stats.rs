@@ -32,6 +32,16 @@ pub fn metric(values: &[f64]) -> Metric {
     }
 }
 
+/// The median of signed errors: positive when the engine estimate is above the quote.
+pub fn median_signed(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
+    let mut sorted = values.to_vec();
+    sorted.sort_by(f64::total_cmp);
+    nearest_rank(&sorted, 50)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +58,12 @@ mod tests {
         let ten = metric(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]);
         assert_eq!(ten.median_abs_error_bps, 5.0);
         assert_eq!(ten.p90_abs_error_bps, 9.0);
+    }
+
+    #[test]
+    fn median_signed_keeps_the_direction() {
+        assert_eq!(median_signed(&[-30.0, 5.0, 40.0]), 5.0);
+        assert_eq!(median_signed(&[-30.0, -10.0, 40.0]), -10.0);
+        assert_eq!(median_signed(&[]), 0.0);
     }
 }
