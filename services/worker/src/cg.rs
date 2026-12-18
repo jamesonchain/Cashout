@@ -144,6 +144,11 @@ pub struct PoolAttrs {
     pub address: Option<String>,
     pub reserve_in_usd: Option<String>,
     pub volume_usd: Option<VolumeUsd>,
+    /// USD prices of the pool's base and quote tokens.
+    #[serde(default)]
+    pub base_token_price_usd: Option<String>,
+    #[serde(default)]
+    pub quote_token_price_usd: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 pub struct VolumeUsd {
@@ -203,6 +208,22 @@ mod tests {
         assert_eq!(pools.data[0].base_mint(), Some("6AJc"));
         assert_eq!(pools.data[0].quote_mint(), None);
         assert_eq!(pools.data[1].dex_id(), None);
+    }
+
+    #[test]
+    fn pool_reads_both_token_prices() {
+        // Shape of a live SOL / USDC pool.
+        let body = r#"{"data":[{"attributes":{"address":"Czfq","reserve_in_usd":"13796013.9","base_token_price_usd":"55.3486","quote_token_price_usd":"0.99971"},"relationships":{"base_token":{"data":{"id":"solana_So11111111111111111111111111111111111111112"}},"quote_token":{"data":{"id":"solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"}}}}]}"#;
+        let pools: PoolEnvelope = serde_json::from_str(body).expect("pools decode");
+        let attributes = &pools.data[0].attributes;
+        assert_eq!(
+            parse_usd(attributes.base_token_price_usd.as_deref()),
+            Some(55.3486)
+        );
+        assert_eq!(
+            parse_usd(attributes.quote_token_price_usd.as_deref()),
+            Some(0.99971)
+        );
     }
 
     #[test]
