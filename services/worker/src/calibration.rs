@@ -145,6 +145,42 @@ pub async fn persist(
     .map(|_| ())
 }
 
+/// What one run did and what it spent, logged so the API budget can be watched.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct RunStats {
+    pub tokens_tried: usize,
+    pub tokens_sampled: usize,
+    pub accepted: usize,
+    pub rejected: usize,
+    pub skipped: usize,
+    pub coingecko_calls: u32,
+    pub coingecko_cache_hits: u32,
+    pub coingecko_rate_limited: u32,
+    pub jupiter_calls: u32,
+    pub jupiter_rate_limited: u32,
+    pub seconds: f64,
+}
+
+impl RunStats {
+    /// One line with every counter, for the worker log.
+    pub fn log_line(&self) -> String {
+        format!(
+            "calibration: tokens_tried={} tokens_sampled={} accepted={} rejected={} skipped={} coingecko_calls={} coingecko_cache_hits={} coingecko_rate_limited={} jupiter_calls={} jupiter_rate_limited={} seconds={:.1}",
+            self.tokens_tried,
+            self.tokens_sampled,
+            self.accepted,
+            self.rejected,
+            self.skipped,
+            self.coingecko_calls,
+            self.coingecko_cache_hits,
+            self.coingecko_rate_limited,
+            self.jupiter_calls,
+            self.jupiter_rate_limited,
+            self.seconds
+        )
+    }
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -229,6 +265,27 @@ mod tests {
         let stale = build_sample("m", 1_000.0, 500.0, 1_000.0, "Whirlpool", pool, 20.0);
         assert_eq!(stale.error_bps, 0.0);
         assert_eq!(stale.rejection, Some(STALE_REASON));
+    }
+
+    #[test]
+    fn run_log_line_names_every_budget_counter() {
+        let stats = RunStats {
+            tokens_tried: 4,
+            tokens_sampled: 3,
+            accepted: 14,
+            rejected: 1,
+            skipped: 1,
+            coingecko_calls: 8,
+            coingecko_cache_hits: 0,
+            coingecko_rate_limited: 0,
+            jupiter_calls: 16,
+            jupiter_rate_limited: 1,
+            seconds: 41.25,
+        };
+        assert_eq!(
+            stats.log_line(),
+            "calibration: tokens_tried=4 tokens_sampled=3 accepted=14 rejected=1 skipped=1 coingecko_calls=8 coingecko_cache_hits=0 coingecko_rate_limited=0 jupiter_calls=16 jupiter_rate_limited=1 seconds=41.2"
+        );
     }
 
     #[test]
