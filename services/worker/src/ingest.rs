@@ -213,6 +213,26 @@ impl<T: CgTransport, C: ResponseCache> BudgetedClient<T, C> {
             self.cache_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(value);
         }
+        self.fetch(path, &key, ttl_seconds).await
+    }
+
+    /// Always calls CoinGecko, for reads that must be current, and refreshes the cache with the
+    /// answer so later cached reads benefit.
+    pub async fn get_json_fresh<V: DeserializeOwned>(
+        &self,
+        path: &str,
+        ttl_seconds: u64,
+    ) -> Result<V, IngestError> {
+        self.fetch(path, &format!("{CACHE_PREFIX}{path}"), ttl_seconds)
+            .await
+    }
+
+    async fn fetch<V: DeserializeOwned>(
+        &self,
+        path: &str,
+        key: &str,
+        ttl_seconds: u64,
+    ) -> Result<V, IngestError> {
         for attempt in 0..=MAX_RETRIES {
             self.calls.fetch_add(1, Ordering::Relaxed);
             let reply = self
@@ -224,7 +244,7 @@ impl<T: CgTransport, C: ResponseCache> BudgetedClient<T, C> {
                 200..=299 => {
                     let value = serde_json::from_slice(&reply.body)
                         .map_err(|error| IngestError::Decode(error.to_string()))?;
-                    self.cache.set(&key, &reply.body, ttl_seconds).await;
+                    self.cache.set(key, &reply.body, ttl_seconds).await;
                     return Ok(value);
                 }
                 429 => {
@@ -639,6 +659,29 @@ mod tests {
         assert_eq!(stats.skipped_no_price, 1);
         assert_eq!(client.calls(), 2);
         assert_eq!(client.transport.calls_to(&pools_path(MINT_B)), 0);
+    }
+
+    #[tokio::test]
+    async fn fresh_reads_skip_the_cache_but_refresh_it() {
+        let http = FakeHttp::default();
+        http.reply(&pools_path(MINT_A), 200, POOLS);
+        http.reply(&pools_path(MINT_A), 200, POOLS);
+        let client = client(http);
+        let _: PoolEnvelope = client
+            .get_json(&pools_path(MINT_A), 900)
+            .await
+            .expect("first");
+        let _: PoolEnvelope = client
+            .get_json_fresh(&pools_path(MINT_A), 900)
+            .await
+            .expect("fresh");
+        assert_eq!(client.calls(), 2);
+        assert_eq!(client.cache_hits(), 0);
+        let _: PoolEnvelope = client
+            .get_json(&pools_path(MINT_A), 900)
+            .await
+            .expect("cached");
+        assert_eq!(client.cache_hits(), 1);
     }
 
     #[tokio::test]
