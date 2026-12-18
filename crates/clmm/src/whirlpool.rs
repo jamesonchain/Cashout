@@ -120,6 +120,15 @@ pub fn decode_tick_array(
 }
 
 impl Whirlpool {
+    /// Start ticks of the array holding the current tick and `each_side` arrays on both sides.
+    pub fn tick_array_starts(&self, each_side: i32) -> Vec<i32> {
+        let span = TICK_ARRAY_SIZE * i32::from(self.tick_spacing);
+        let current = self.tick_current_index.div_euclid(span) * span;
+        (-each_side..=each_side)
+            .map(|offset| current + offset * span)
+            .collect()
+    }
+
     /// The pool ready to simulate, from its decoded tick arrays. `arrays` holds each array's
     /// start tick and initialized ticks; the known range spans the fetched arrays.
     pub fn concentrated(
@@ -297,6 +306,28 @@ mod tests {
             assert!(!result.exhausted_known_range);
             assert!(error_bps < 0.5, "{amount_in}: {error_bps:.2} bps");
         }
+    }
+
+    #[test]
+    fn tick_array_starts_match_the_recorded_arrays() {
+        let json = fixture::load("whirlpool-Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE.json");
+        let pool = Whirlpool::decode(&fixture::account(&json, "/pool_data")).expect("pool");
+        let recorded: Vec<i64> = json["tick_arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .map(|array| array["start_tick_index"].as_i64().expect("start"))
+            .collect();
+        let starts: Vec<i64> = pool
+            .tick_array_starts(6)
+            .into_iter()
+            .map(i64::from)
+            .collect();
+        assert_eq!(starts, recorded);
+        // Negative ticks round down, not toward zero.
+        let mut negative = pool.clone();
+        negative.tick_current_index = -1;
+        assert_eq!(negative.tick_array_starts(0), vec![-352]);
     }
 
     #[test]
