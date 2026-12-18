@@ -154,6 +154,21 @@ pub struct TokenListAttrs {
     pub price_usd: Option<String>,
 }
 
+/// `/onchain/networks/{network}/tokens/{mint}`
+#[derive(Debug, Deserialize)]
+pub struct TokenEnvelope {
+    pub data: TokenResource,
+}
+#[derive(Debug, Deserialize)]
+pub struct TokenResource {
+    pub attributes: TokenAttrs,
+}
+#[derive(Debug, Deserialize)]
+pub struct TokenAttrs {
+    pub decimals: u8,
+    pub price_usd: Option<String>,
+}
+
 /// Parses a decimal string field, keeping only finite values.
 pub fn parse_usd(value: Option<&str>) -> Option<f64> {
     value
@@ -172,5 +187,16 @@ mod tests {
         let pools: PoolEnvelope = serde_json::from_str(body).expect("pools decode");
         assert_eq!(pools.data[0].dex_id(), Some("raydium-clmm"));
         assert_eq!(pools.data[1].dex_id(), None);
+    }
+
+    #[test]
+    fn single_token_reads_decimals_and_price() {
+        let body = r#"{"data":{"id":"solana_m","type":"token","attributes":{"address":"m","name":"Bonk","symbol":"Bonk","decimals":5,"price_usd":"0.0000196"}}}"#;
+        let token: TokenEnvelope = serde_json::from_str(body).expect("token decode");
+        assert_eq!(token.data.attributes.decimals, 5);
+        assert_eq!(
+            parse_usd(token.data.attributes.price_usd.as_deref()),
+            Some(0.0000196)
+        );
     }
 }
