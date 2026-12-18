@@ -27,6 +27,9 @@ use std::{
 };
 use tracing::info;
 
+// Wired into the accuracy breakdown endpoint in a later commit.
+#[allow(dead_code)]
+mod breakdown;
 mod market;
 mod onchain;
 mod stats;
