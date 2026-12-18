@@ -80,8 +80,14 @@ Variables:
 | `KEEPER_MIN_BALANCE_LAMPORTS` | optional; below this balance the keeper stops sending |
 | `INGEST_MAX_TOKENS` | optional, default 100 |
 | `WORKER_HEALTH_PORT` | optional; serves a private `/healthz` for the worker |
+| `CALIBRATION_ENABLED` | `true` to compare engine estimates with Jupiter quotes on a schedule |
+| `JUPITER_API_KEY` | secret; needed when calibration is enabled |
+| `CALIBRATION_INTERVAL_SECONDS` | optional, default 1800, minimum 300 |
+| `CALIBRATION_MAX_TOKENS` | optional, default 40; each token costs 2 CoinGecko calls and up to 5 Jupiter quotes |
 
 The worker refuses to start without the three required variables and names the missing ones in its log, never their values. Use the devnet keeper wallet only, never a wallet that holds mainnet funds. If `KEEPER_KEYPAIR_JSON` is empty, the worker falls back to `KEEPER_KEYPAIR_PATH`.
+
+Each calibration run logs one `calibration: ...` line with the tokens sampled and the CoinGecko and Jupiter calls it used, so the budget can be watched in the Railway logs.
 
 Check: the deploy logs show `keeper: cycle=...` lines, and the API `/health` reports a recent `keeper.last_cycle_at`.
 
