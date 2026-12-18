@@ -6,6 +6,38 @@ pub mod health;
 pub mod ingest;
 pub mod registry;
 
+#[cfg(test)]
+pub(crate) mod test_support {
+    /// Serves the scripted HTTP replies in order on a local port, one per connection, and
+    /// returns the base URL.
+    pub async fn scripted_server(replies: Vec<&'static str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            for reply in replies {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buffer = [0_u8; 4096];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{address}/quote")
+    }
+
+    /// A 200 JSON reply that closes the connection.
+    pub fn ok_json(body: &str) -> &'static str {
+        Box::leak(
+            format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
+                .into_boxed_str(),
+        )
+    }
+}
+
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -247,32 +279,12 @@ mod tests {
         assert_eq!(jupiter_backoff(0, Some(7)), Duration::from_secs(7));
         assert_eq!(jupiter_backoff(0, Some(600)), Duration::from_secs(30));
     }
-    /// Serves the scripted replies in order on a local port, one per connection.
-    async fn scripted_server(replies: Vec<&'static str>) -> String {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind");
-        let address = listener.local_addr().expect("address");
-        tokio::spawn(async move {
-            for reply in replies {
-                let Ok((mut socket, _)) = listener.accept().await else {
-                    return;
-                };
-                let mut buffer = [0_u8; 4096];
-                let _ = socket.read(&mut buffer).await;
-                let _ = socket.write_all(reply.as_bytes()).await;
-            }
-        });
-        format!("http://{address}/quote")
-    }
-
     #[tokio::test]
     async fn quote_retries_a_429_and_counts_every_call() {
         let body = r#"{"inputMint":"A","inAmount":"10","outputMint":"B","outAmount":"990000","priceImpactPct":"0.01","routePlan":[{"swapInfo":{"label":"Whirlpool","ammKey":"pool"}}]}"#;
-        let ok: &'static str = Box::leak(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_boxed_str());
+        let ok = test_support::ok_json(body);
         let limited = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
-        let url = scripted_server(vec![limited, ok]).await;
+        let url = test_support::scripted_server(vec![limited, ok]).await;
         let client = JupiterClient::with_base_url("test", url);
         let quote = client.quote("A", "B", 10).await.expect("quote after retry");
         assert_eq!(quote.out_amount, "990000");
