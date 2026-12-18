@@ -907,6 +907,7 @@ async fn wallet_exit(
     let snapshots = pools
         .data
         .iter()
+        .filter(|pool| is_exit_pool(mint, pool))
         .filter_map(|pool| {
             let reserve = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
             Some(PoolSnapshot {
