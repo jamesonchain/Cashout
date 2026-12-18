@@ -68,23 +68,31 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache>(
         Err(IngestError::RateLimited) => return TokenOutcome::RateLimited,
         Err(error) => return TokenOutcome::Skipped(format!("pools: {error}")),
     };
-    let snapshots = engine_pools(&pools.data);
+    // The current model counts only pools that pay out SOL or dollars; the baseline counts every
+    // listed pool, as v1 did.
+    let exits = exit_pools(mint, &pools.data);
+    let snapshots = engine_pools(exits.iter().copied());
+    let baseline_snapshots = engine_pools(&pools.data);
     if snapshots.is_empty() {
-        return TokenOutcome::Skipped("no pool with a reserve".to_owned());
+        return TokenOutcome::Skipped("no SOL or dollar pool with a reserve".to_owned());
     }
-    let main = main_pool(&pools.data);
+    let main = main_pool(exits.iter().copied());
     let mut samples = Vec::new();
     for size in SAMPLE_SIZES_USD {
         let Some(raw) = raw_amount(size, price, token.data.attributes.decimals) else {
             continue;
         };
-        let predicted = cashout_engine::estimate(&cashout_engine::ExitInput {
-            spot_price_usd: price,
-            position_usd: size,
-            pools: snapshots.clone(),
-            flags: cashout_engine::RiskFlags::default(),
-        })
-        .exit_usd;
+        let exit_with = |pools: &[cashout_engine::PoolSnapshot]| {
+            cashout_engine::estimate(&cashout_engine::ExitInput {
+                spot_price_usd: price,
+                position_usd: size,
+                pools: pools.to_vec(),
+                flags: cashout_engine::RiskFlags::default(),
+            })
+            .exit_usd
+        };
+        let predicted = exit_with(&snapshots);
+        let baseline = exit_with(&baseline_snapshots);
         let Ok(quote) = jupiter.quote(mint, OUTPUT_STABLE_MINT, raw).await else {
             continue;
         };
@@ -109,7 +117,8 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache>(
             &route,
             main.clone(),
             started.elapsed().as_secs_f64(),
-        );
+        )
+        .with_baseline(baseline);
         samples.push((sample, unix_now()));
     }
     TokenOutcome::Sampled {
@@ -126,9 +135,9 @@ pub struct MainPool {
 }
 
 /// The pool with the largest USD reserve, or None when no pool reports one.
-pub fn main_pool(pools: &[PoolResource]) -> Option<MainPool> {
+pub fn main_pool<'a>(pools: impl IntoIterator<Item = &'a PoolResource>) -> Option<MainPool> {
     pools
-        .iter()
+        .into_iter()
         .filter_map(|pool| {
             let reserve = parse_usd(pool.attributes.reserve_in_usd.as_deref())?;
             let address = pool.attributes.address.clone()?;
@@ -558,6 +567,51 @@ mod tests {
         assert_eq!(first.rejection, None);
         assert_eq!(cg.calls(), 2);
         assert_eq!(jupiter.calls(), 5);
+    }
+
+    #[tokio::test]
+    async fn pools_against_other_tokens_only_count_in_the_baseline() {
+        let mint = "Mint333";
+        let sol = cashout_engine::pairs::EXIT_ASSETS[0];
+        let pools = format!(
+            r#"{{"data":[
+            {{"attributes":{{"address":"main","reserve_in_usd":"40000"}},"relationships":{{"dex":{{"data":{{"id":"pumpswap"}}}},"base_token":{{"data":{{"id":"solana_{mint}"}}}},"quote_token":{{"data":{{"id":"solana_{sol}"}}}}}}}},
+            {{"attributes":{{"address":"curve","reserve_in_usd":"80000"}},"relationships":{{"dex":{{"data":{{"id":"pump-fun"}}}},"base_token":{{"data":{{"id":"solana_APED"}}}},"quote_token":{{"data":{{"id":"solana_{mint}"}}}}}}}}
+        ]}}"#
+        );
+        let cg = FakeCg(HashMap::from([
+            (
+                format!("/onchain/networks/solana/tokens/{mint}"),
+                (
+                    200,
+                    r#"{"data":{"attributes":{"decimals":6,"price_usd":"1.0"}}}"#.to_owned(),
+                ),
+            ),
+            (
+                format!("/onchain/networks/solana/tokens/{mint}/pools"),
+                (200, pools),
+            ),
+        ]));
+        let cg = BudgetedClient::with_backoff(cg, MemoryCache::default(), Duration::from_millis(1));
+        let replies = SAMPLE_SIZES_USD
+            .iter()
+            .map(|size| ok_json(&quote_json((size * 0.5 * 1e6) as u64)))
+            .collect();
+        let jupiter = JupiterClient::with_base_url("test", scripted_server(replies).await);
+        let TokenOutcome::Sampled { samples, .. } = sample_token(&cg, &jupiter, mint).await else {
+            panic!("expected samples");
+        };
+        let large = &samples.last().expect("a sample").0;
+        assert_eq!(large.model_version, MODEL_VERSION);
+        assert_eq!(
+            large.main_pool.as_ref().map(|pool| pool.dex.as_str()),
+            Some("pumpswap")
+        );
+        let baseline = large.baseline_exit_usd.expect("baseline");
+        assert!(
+            large.predicted_exit_usd < baseline,
+            "the APED curve adds depth only in the baseline"
+        );
     }
 
     #[tokio::test]
