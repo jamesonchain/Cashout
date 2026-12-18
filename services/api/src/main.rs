@@ -1186,6 +1186,7 @@ async fn latest_trades(
     let deepest = pools
         .data
         .iter()
+        .filter(|pool| is_exit_pool(mint, pool))
         .filter_map(|pool| {
             parse_number(pool.attributes.reserve_in_usd.as_deref())
                 .map(|liquidity| (pool.attributes.address.clone(), liquidity))
