@@ -32,6 +32,20 @@ pub fn pool_type_for_dex_id(dex_id: &str) -> PoolType {
     }
 }
 
+/// The pool type for a Jupiter route label, used for samples stored before the main pool was
+/// recorded. Labels name the same programs as the DEX ids above; unknown labels are `Other`.
+pub fn pool_type_for_route_label(label: &str) -> PoolType {
+    match label {
+        "Whirlpool" | "Raydium CLMM" | "Meteora DLMM" | "Meteora DLMM Pro" => {
+            PoolType::Concentrated
+        }
+        // "Pump.fun Amm" is PumpSwap.
+        "Raydium" | "Raydium CP" | "Pump.fun Amm" | "Meteora DAMM v2" => PoolType::ConstantProduct,
+        "Pump.fun" => PoolType::BondingCurve,
+        _ => PoolType::Other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +63,26 @@ mod tests {
         );
         assert_eq!(pool_type_for_dex_id("pump-fun"), PoolType::BondingCurve);
         assert_eq!(pool_type_for_dex_id("hadron"), PoolType::Other);
+    }
+
+    #[test]
+    fn route_labels_map_to_the_same_pool_types() {
+        assert_eq!(
+            pool_type_for_route_label("Whirlpool"),
+            PoolType::Concentrated
+        );
+        assert_eq!(
+            pool_type_for_route_label("Meteora DLMM"),
+            PoolType::Concentrated
+        );
+        assert_eq!(
+            pool_type_for_route_label("Pump.fun Amm"),
+            PoolType::ConstantProduct
+        );
+        assert_eq!(
+            pool_type_for_route_label("Raydium"),
+            PoolType::ConstantProduct
+        );
+        assert_eq!(pool_type_for_route_label("Scorch"), PoolType::Other);
     }
 }
