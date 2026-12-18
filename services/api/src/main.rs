@@ -349,6 +349,24 @@ async fn onchain_authorities(
     Some((mint_authority_active, freeze_authority_active))
 }
 
+/// True when selling `mint` into this pool pays out SOL, USDC or USDT. Pools without pairing
+/// data are kept. Pools against other tokens, such as launch curves quoted in the token, hold
+/// reserves in dollar terms but are not a cash exit (Phase 2 calibration: median error 136 to
+/// 80 bps and p90 2,227 to 664 bps on the same 649 quotes).
+fn is_exit_pool(
+    mint: &str,
+    pool: &cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>,
+) -> bool {
+    let relationships = pool.relationships.as_ref();
+    match (
+        relationships.and_then(|value| value.base_mint()),
+        relationships.and_then(|value| value.quote_mint()),
+    ) {
+        (Some(base), Some(quote)) => cashout_engine::pairs::is_exit_pool(mint, base, quote),
+        _ => true,
+    }
+}
+
 fn parse_number(value: Option<&str>) -> Option<f64> {
     value
         .and_then(|text| text.parse::<f64>().ok())
@@ -424,6 +442,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
     let pool_facts = pools
         .data
         .iter()
+        .filter(|pool| is_exit_pool(mint, pool))
         .filter_map(|pool| {
             let liquidity = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
             Some(market::PoolFacts {
@@ -1768,6 +1787,24 @@ mod tests {
         assert!(listen_address(Some("9000")).ip().is_unspecified());
     }
 
+    #[test]
+    fn only_sol_and_dollar_pools_are_exits() {
+        let body = r#"{"data":[
+            {"id":"a","type":"pool","attributes":{"address":"main","name":"JIMMY / SOL","reserve_in_usd":"35769"},"relationships":{"base_token":{"data":{"id":"solana_JIMMY","type":"token"}},"quote_token":{"data":{"id":"solana_So11111111111111111111111111111111111111112","type":"token"}}}},
+            {"id":"b","type":"pool","attributes":{"address":"curve","name":"APED / JIMMY","reserve_in_usd":"21427"},"relationships":{"base_token":{"data":{"id":"solana_APED","type":"token"}},"quote_token":{"data":{"id":"solana_JIMMY","type":"token"}}}},
+            {"id":"c","type":"pool","attributes":{"address":"bare","name":"JIMMY / ?","reserve_in_usd":"10"}}
+        ]}"#;
+        let pools: cashout_coingecko::ApiListResponse<
+            cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>,
+        > = serde_json::from_str(body).expect("pools decode");
+        let kept: Vec<_> = pools
+            .data
+            .iter()
+            .filter(|pool| is_exit_pool("JIMMY", pool))
+            .map(|pool| pool.attributes.address.as_str())
+            .collect();
+        assert_eq!(kept, ["main", "bare"]);
+    }
     #[test]
     fn rejects_non_solana_mints() {
         assert!(validate_mint("not-a-mint").is_err());
