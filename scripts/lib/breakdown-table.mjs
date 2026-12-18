@@ -28,3 +28,13 @@ export function formatBias(title, sizes) {
   const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
   return [title, ...rows.map((row) => `${row[0].padEnd(widths[0])}  ${row[1].padStart(widths[1])}`)].join("\n");
 }
+
+/** Formats the current model against the baseline, overall and by size. */
+export function formatComparison(comparison) {
+  const rows = [["Size", "Samples", "Current median", "Baseline median", "Current p90", "Baseline p90"]];
+  const add = (label, pair) => rows.push([label, String(pair.current.count), ...[pair.current.median_abs_error_bps, pair.baseline.median_abs_error_bps, pair.current.p90_abs_error_bps, pair.baseline.p90_abs_error_bps].map((value) => String(Math.round(value)))]);
+  add("All", comparison);
+  for (const [size, pair] of Object.entries(comparison.by_size_bucket).sort(([a], [b]) => bySize(a, b))) add(size, pair);
+  const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
+  return ["Current model against the baseline, same quotes (bps)", ...rows.map((row) => row.map((cell, column) => (column === 0 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]))).join("  "))].join("\n");
+}
