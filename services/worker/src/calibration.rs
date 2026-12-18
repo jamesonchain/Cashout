@@ -70,6 +70,51 @@ pub fn raw_amount(size_usd: f64, price_usd: f64, decimals: u8) -> Option<u64> {
     (raw >= 1.0 && raw < u64::MAX as f64).then_some(raw as u64)
 }
 
+/// One engine estimate compared with one Jupiter quote, ready to store.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub mint: String,
+    pub size_usd: f64,
+    pub predicted_exit_usd: f64,
+    pub quoted_exit_usd: f64,
+    /// Absolute error in basis points of the quote; zero for rejected samples.
+    pub error_bps: f64,
+    /// Jupiter's first route label.
+    pub route_dex: String,
+    pub main_pool: Option<MainPool>,
+    pub snapshot_age_seconds: f64,
+    pub rejection: Option<&'static str>,
+}
+
+/// Builds a sample, rejecting it when the quote came too long after the snapshot.
+pub fn build_sample(
+    mint: &str,
+    size_usd: f64,
+    predicted_exit_usd: f64,
+    quoted_exit_usd: f64,
+    route_dex: &str,
+    main_pool: Option<MainPool>,
+    snapshot_age_seconds: f64,
+) -> Sample {
+    let rejection = rejection(snapshot_age_seconds);
+    let error_bps = if rejection.is_none() && quoted_exit_usd > 0.0 {
+        (predicted_exit_usd - quoted_exit_usd).abs() / quoted_exit_usd * 10_000.0
+    } else {
+        0.0
+    };
+    Sample {
+        mint: mint.to_owned(),
+        size_usd,
+        predicted_exit_usd,
+        quoted_exit_usd,
+        error_bps,
+        route_dex: route_dex.to_owned(),
+        main_pool,
+        snapshot_age_seconds,
+        rejection,
+    }
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -130,6 +175,30 @@ mod tests {
         assert_eq!(max_tokens(None), 40);
         assert_eq!(max_tokens(Some("0")), 40);
         assert_eq!(max_tokens(Some("75")), 75);
+    }
+
+    #[test]
+    fn sample_error_is_absolute_basis_points_of_the_quote() {
+        let pool = Some(MainPool {
+            address: "p".to_owned(),
+            dex: "orca".to_owned(),
+        });
+        let under = build_sample("m", 1_000.0, 980.0, 1_000.0, "Whirlpool", pool.clone(), 3.0);
+        assert!((under.error_bps - 200.0).abs() < 1e-9);
+        assert_eq!(under.rejection, None);
+        let over = build_sample(
+            "m",
+            1_000.0,
+            1_010.0,
+            1_000.0,
+            "Whirlpool",
+            pool.clone(),
+            3.0,
+        );
+        assert!((over.error_bps - 100.0).abs() < 1e-9);
+        let stale = build_sample("m", 1_000.0, 500.0, 1_000.0, "Whirlpool", pool, 20.0);
+        assert_eq!(stale.error_bps, 0.0);
+        assert_eq!(stale.rejection, Some(STALE_REASON));
     }
 
     #[test]
