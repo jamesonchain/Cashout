@@ -20,6 +20,7 @@ const endpoints = [
   ["GET /v1/token/{mint}/trades", "Recent pool trades"],
   ["GET /v1/wallet/{address}", "Wallet payslip"],
   ["GET /v1/accuracy", "Jupiter comparison"],
+  ["GET /v1/accuracy/breakdown", "Error by DEX, pool type and size"],
   ["GET /v1/discovery", "Tracked tokens"],
   ["GET /v1/registry", "Onchain depth records"],
 ] as const;
