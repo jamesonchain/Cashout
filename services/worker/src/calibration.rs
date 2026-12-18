@@ -1,6 +1,122 @@
 //! The scheduled accuracy check: engine estimates against real Jupiter quotes.
 
-use crate::cg::{PoolResource, parse_usd};
+use crate::JupiterClient;
+use crate::cg::{CgTransport, NETWORK, PoolEnvelope, PoolResource, TokenEnvelope, parse_usd};
+use crate::ingest::{BudgetedClient, IngestError, ResponseCache};
+use std::time::Instant;
+
+/// Quotes are priced in USDT: Jupiter returned TOKEN_NOT_TRADABLE for the USDC mint when the
+/// calibration was first run, and USDT is the live dollar route.
+pub const OUTPUT_STABLE_MINT: &str = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
+const OUTPUT_STABLE_DECIMALS: i32 = 6;
+/// Fresh reads still refresh the shared cache for the ingest, under its 15 minute window.
+const CACHE_TTL_SECONDS: u64 = 900;
+
+/// What sampling one token produced.
+#[derive(Debug)]
+pub enum TokenOutcome {
+    /// Samples for each size Jupiter quoted, and the Unix second of the snapshot.
+    Sampled {
+        samples: Vec<(Sample, i64)>,
+        snapshot_at: i64,
+    },
+    Skipped(String),
+    /// CoinGecko kept answering 429 through every retry; the run should stop.
+    RateLimited,
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|value| value.as_secs() as i64)
+        .unwrap_or_default()
+}
+
+/// Takes a current snapshot of one token's price and pools, then compares the engine's estimate
+/// with a Jupiter quote at each sample size.
+pub async fn sample_token<T: CgTransport, C: ResponseCache>(
+    cg: &BudgetedClient<T, C>,
+    jupiter: &JupiterClient,
+    mint: &str,
+) -> TokenOutcome {
+    let started = Instant::now();
+    let snapshot_at = unix_now();
+    let token: TokenEnvelope = match cg
+        .get_json_fresh(
+            &format!("/onchain/networks/{NETWORK}/tokens/{mint}"),
+            CACHE_TTL_SECONDS,
+        )
+        .await
+    {
+        Ok(value) => value,
+        Err(IngestError::RateLimited) => return TokenOutcome::RateLimited,
+        Err(error) => return TokenOutcome::Skipped(format!("token: {error}")),
+    };
+    let Some(price) =
+        parse_usd(token.data.attributes.price_usd.as_deref()).filter(|price| *price > 0.0)
+    else {
+        return TokenOutcome::Skipped("no positive price".to_owned());
+    };
+    let pools: PoolEnvelope = match cg
+        .get_json_fresh(
+            &format!("/onchain/networks/{NETWORK}/tokens/{mint}/pools"),
+            CACHE_TTL_SECONDS,
+        )
+        .await
+    {
+        Ok(value) => value,
+        Err(IngestError::RateLimited) => return TokenOutcome::RateLimited,
+        Err(error) => return TokenOutcome::Skipped(format!("pools: {error}")),
+    };
+    let snapshots = engine_pools(&pools.data);
+    if snapshots.is_empty() {
+        return TokenOutcome::Skipped("no pool with a reserve".to_owned());
+    }
+    let main = main_pool(&pools.data);
+    let mut samples = Vec::new();
+    for size in SAMPLE_SIZES_USD {
+        let Some(raw) = raw_amount(size, price, token.data.attributes.decimals) else {
+            continue;
+        };
+        let predicted = cashout_engine::estimate(&cashout_engine::ExitInput {
+            spot_price_usd: price,
+            position_usd: size,
+            pools: snapshots.clone(),
+            flags: cashout_engine::RiskFlags::default(),
+        })
+        .exit_usd;
+        let Ok(quote) = jupiter.quote(mint, OUTPUT_STABLE_MINT, raw).await else {
+            continue;
+        };
+        let Some(quoted) = quote
+            .out_amount
+            .parse::<f64>()
+            .ok()
+            .map(|value| value / 10_f64.powi(OUTPUT_STABLE_DECIMALS))
+        else {
+            continue;
+        };
+        let route = quote
+            .route_plan
+            .first()
+            .and_then(|entry| entry.swap_info.label.clone())
+            .unwrap_or_else(|| "unknown".to_owned());
+        let sample = build_sample(
+            mint,
+            size,
+            predicted,
+            quoted,
+            &route,
+            main.clone(),
+            started.elapsed().as_secs_f64(),
+        );
+        samples.push((sample, unix_now()));
+    }
+    TokenOutcome::Sampled {
+        samples,
+        snapshot_at,
+    }
+}
 
 /// The pool holding the most liquidity: its address and CoinGecko DEX id.
 #[derive(Debug, Clone, PartialEq)]
@@ -254,7 +370,83 @@ pub fn size_bucket(size_usd: f64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cg::PoolEnvelope;
+    use crate::cg::HttpReply;
+    use crate::ingest::MemoryCache;
+    use crate::test_support::{ok_json, scripted_server};
+    use std::collections::HashMap;
+    use std::time::Duration;
+
+    /// CoinGecko fake: one fixed reply per path.
+    struct FakeCg(HashMap<String, (u16, String)>);
+    impl CgTransport for FakeCg {
+        async fn get(&self, path: &str, _query: &[(&str, String)]) -> Result<HttpReply, String> {
+            let (status, body) = self.0.get(path).cloned().unwrap_or((404, "{}".to_owned()));
+            Ok(HttpReply {
+                status,
+                retry_after: None,
+                body: body.into_bytes(),
+            })
+        }
+    }
+
+    fn quote_json(out_amount: u64) -> String {
+        format!(
+            r#"{{"inputMint":"M","inAmount":"1","outputMint":"{OUTPUT_STABLE_MINT}","outAmount":"{out_amount}","priceImpactPct":"0","routePlan":[{{"swapInfo":{{"label":"Raydium CLMM","ammKey":"pool"}}}}]}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn samples_every_size_against_a_fresh_snapshot() {
+        let mint = "Mint111";
+        let cg = FakeCg(HashMap::from([
+            (format!("/onchain/networks/solana/tokens/{mint}"), (200, r#"{"data":{"attributes":{"decimals":6,"price_usd":"2.0"}}}"#.to_owned())),
+            (format!("/onchain/networks/solana/tokens/{mint}/pools"), (200, r#"{"data":[{"attributes":{"address":"deep","reserve_in_usd":"50000000","volume_usd":{"h24":"1000000"}},"relationships":{"dex":{"data":{"id":"raydium-clmm"}}}}]}"#.to_owned())),
+        ]));
+        let cg = BudgetedClient::with_backoff(cg, MemoryCache::default(), Duration::from_millis(1));
+        // Five quotes, one per size: 99.5 percent of each size in USDT units.
+        let replies = SAMPLE_SIZES_USD
+            .iter()
+            .map(|size| ok_json(&quote_json((size * 0.995 * 1e6) as u64)))
+            .collect();
+        let jupiter = JupiterClient::with_base_url("test", scripted_server(replies).await);
+        let TokenOutcome::Sampled { samples, .. } = sample_token(&cg, &jupiter, mint).await else {
+            panic!("expected samples");
+        };
+        assert_eq!(samples.len(), 5);
+        let first = &samples[0].0;
+        assert_eq!(first.size_usd, 100.0);
+        assert!((first.quoted_exit_usd - 99.5).abs() < 1e-6);
+        assert_eq!(first.route_dex, "Raydium CLMM");
+        assert_eq!(
+            first.main_pool,
+            Some(MainPool {
+                address: "deep".to_owned(),
+                dex: "raydium-clmm".to_owned()
+            })
+        );
+        assert_eq!(first.rejection, None);
+        assert_eq!(cg.calls(), 2);
+        assert_eq!(jupiter.calls(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_token_without_price_is_skipped_before_any_quote() {
+        let mint = "Mint222";
+        let cg = FakeCg(HashMap::from([(
+            format!("/onchain/networks/solana/tokens/{mint}"),
+            (
+                200,
+                r#"{"data":{"attributes":{"decimals":6,"price_usd":null}}}"#.to_owned(),
+            ),
+        )]));
+        let cg = BudgetedClient::with_backoff(cg, MemoryCache::default(), Duration::from_millis(1));
+        let jupiter = JupiterClient::with_base_url("test", scripted_server(vec![]).await);
+        assert!(matches!(
+            sample_token(&cg, &jupiter, mint).await,
+            TokenOutcome::Skipped(_)
+        ));
+        assert_eq!(jupiter.calls(), 0);
+    }
 
     #[test]
     fn main_pool_is_the_deepest_one() {
