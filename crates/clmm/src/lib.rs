@@ -12,3 +12,4 @@ pub mod whirlpool;
 
 #[cfg(test)]
 mod fixture;
+pub mod raydium_clmm;
