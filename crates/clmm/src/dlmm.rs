@@ -179,6 +179,11 @@ impl DlmmPool {
         }
     }
 
+    /// The base fee as a fraction; the variable fee comes on top during a swap.
+    pub fn base_fee_rate(&self) -> f64 {
+        self.pair.base_fee().min(MAX_FEE_RATE) / FEE_PRECISION
+    }
+
     fn price(&self, bin_id: i32, bin: &Bin) -> f64 {
         if bin.price_x64 != 0 {
             crate::math::sqrt_price_from_x64(bin.price_x64)
