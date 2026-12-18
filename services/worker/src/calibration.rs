@@ -264,8 +264,8 @@ pub async fn persist(
     quote_at: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO accuracy_samples (mint, size_usd, predicted_exit_usd, quoted_exit_usd, error_bps, snapshot_at, quote_at, size_bucket, dex, snapshot_age_seconds, accepted, rejection_reason, main_pool_address, main_pool_dex) \
-         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9, $10, $11, $12, $13, $14)",
+        "INSERT INTO accuracy_samples (mint, size_usd, predicted_exit_usd, quoted_exit_usd, error_bps, snapshot_at, quote_at, size_bucket, dex, snapshot_age_seconds, accepted, rejection_reason, main_pool_address, main_pool_dex, model_version, baseline_exit_usd, baseline_error_bps) \
+         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
     )
     .bind(&sample.mint)
     .bind(sample.size_usd)
@@ -281,6 +281,9 @@ pub async fn persist(
     .bind(sample.rejection)
     .bind(sample.main_pool.as_ref().map(|pool| pool.address.as_str()))
     .bind(sample.main_pool.as_ref().map(|pool| pool.dex.as_str()))
+    .bind(sample.model_version)
+    .bind(sample.baseline_exit_usd)
+    .bind(sample.baseline_error_bps.map(|value| value.round() as i32))
     .execute(db)
     .await
     .map(|_| ())
