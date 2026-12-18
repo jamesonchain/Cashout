@@ -71,7 +71,11 @@ impl JupiterClient {
     }
     pub fn with_base_url(api_key: impl Into<String>, base_url: impl Into<String>) -> Self {
         Self {
-            client: Client::new(),
+            // A quote that hangs must not stall a whole calibration run.
+            client: Client::builder()
+                .timeout(Duration::from_secs(12))
+                .build()
+                .unwrap_or_default(),
             api_key: api_key.into(),
             base_url: base_url.into(),
             calls: Arc::default(),
