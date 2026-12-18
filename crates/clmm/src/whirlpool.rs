@@ -64,6 +64,24 @@ impl Whirlpool {
     }
 }
 
+/// The Whirlpool program on mainnet.
+pub const PROGRAM_ID: solana_pubkey::Pubkey =
+    solana_pubkey::pubkey!("whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc");
+
+/// The tick array address: seeds "tick_array", the whirlpool and the start tick as decimal text
+/// (rust-sdk/client/src/pda/tick_array.rs).
+pub fn tick_array_address(
+    whirlpool: &solana_pubkey::Pubkey,
+    start_tick_index: i32,
+) -> solana_pubkey::Pubkey {
+    let start = start_tick_index.to_string();
+    solana_pubkey::Pubkey::find_program_address(
+        &[b"tick_array", whirlpool.as_ref(), start.as_bytes()],
+        &PROGRAM_ID,
+    )
+    .0
+}
+
 /// sha256("account:TickArray")[..8]: the fixed tick array.
 pub const FIXED_TICK_ARRAY_DISCRIMINATOR: [u8; 8] = [69, 97, 189, 190, 110, 7, 66, 187];
 /// sha256("account:DynamicTickArray")[..8].
@@ -328,6 +346,29 @@ mod tests {
         let mut negative = pool.clone();
         negative.tick_current_index = -1;
         assert_eq!(negative.tick_array_starts(0), vec![-352]);
+    }
+
+    #[test]
+    fn tick_array_addresses_match_orca_and_the_recorded_accounts() {
+        use std::str::FromStr;
+        // The vector in Orca's own SDK test.
+        let whirlpool =
+            solana_pubkey::Pubkey::from_str("2kJmUjxWBwL2NGPBV2PiA5hWtmLCqcKY6reQgkrPtaeS")
+                .expect("key");
+        assert_eq!(
+            tick_array_address(&whirlpool, 0).to_string(),
+            "8PhPzk7n4wU98Z6XCbVtPai2LtXSxYnfjkmgWuoAU8Zy"
+        );
+        let json = fixture::load("whirlpool-Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE.json");
+        let pool =
+            solana_pubkey::Pubkey::from_str(json["pool"].as_str().expect("pool")).expect("key");
+        for array in json["tick_arrays"].as_array().expect("arrays") {
+            let start = array["start_tick_index"].as_i64().expect("start") as i32;
+            assert_eq!(
+                tick_array_address(&pool, start).to_string(),
+                array["address"].as_str().expect("address")
+            );
+        }
     }
 
     #[test]
