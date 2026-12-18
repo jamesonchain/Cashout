@@ -3,6 +3,7 @@
 use crate::JupiterClient;
 use crate::cg::{CgTransport, NETWORK, PoolEnvelope, PoolResource, TokenEnvelope, parse_usd};
 use crate::ingest::{BudgetedClient, IngestError, ResponseCache};
+use cashout_clmm::rpc::{AccountCache, RpcLoader};
 use std::time::Instant;
 
 /// Quotes are priced in USDT: Jupiter returned TOKEN_NOT_TRADABLE for the USDC mint when the
@@ -34,9 +35,10 @@ fn unix_now() -> i64 {
 
 /// Takes a current snapshot of one token's price and pools, then compares the engine's estimate
 /// with a Jupiter quote at each sample size.
-pub async fn sample_token<T: CgTransport, C: ResponseCache>(
+pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
     cg: &BudgetedClient<T, C>,
     jupiter: &JupiterClient,
+    onchain: Option<&RpcLoader<A>>,
     mint: &str,
 ) -> TokenOutcome {
     let started = Instant::now();
@@ -68,14 +70,27 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache>(
         Err(IngestError::RateLimited) => return TokenOutcome::RateLimited,
         Err(error) => return TokenOutcome::Skipped(format!("pools: {error}")),
     };
-    // The current model counts only pools that pay out SOL or dollars; the baseline counts every
-    // listed pool, as v1 did.
+    // The baseline is v2: pools that pay out SOL or dollars, each on the constant product curve.
+    // The current model simulates up to three concentrated ones on their live accounts.
     let exits = exit_pools(mint, &pools.data);
-    let snapshots = engine_pools(exits.iter().copied());
-    let baseline_snapshots = engine_pools(&pools.data);
-    if snapshots.is_empty() {
+    let baseline_snapshots = engine_pools(exits.iter().copied());
+    if baseline_snapshots.is_empty() {
         return TokenOutcome::Skipped("no SOL or dollar pool with a reserve".to_owned());
     }
+    let snapshots = match onchain {
+        Some(loader) => {
+            with_onchain_curves(
+                loader,
+                mint,
+                token.data.attributes.decimals,
+                price,
+                &exits,
+                snapshot_at,
+            )
+            .await
+        }
+        None => baseline_snapshots.clone(),
+    };
     let main = main_pool(exits.iter().copied());
     let mut samples = Vec::new();
     for size in SAMPLE_SIZES_USD {
@@ -125,6 +140,55 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache>(
         samples,
         snapshot_at,
     }
+}
+
+/// CoinGecko DEX ids whose pools this worker can read and simulate: Whirlpool, Raydium CLMM and
+/// Meteora DLMM.
+const ONCHAIN_DEX_IDS: [&str; 3] = ["orca", "raydium-clmm", "meteora"];
+/// Concentrated pools simulated per token, deepest first.
+const ONCHAIN_POOLS_PER_TOKEN: usize = 3;
+
+/// Engine snapshots for the exit pools, with the deepest concentrated ones carrying a curve
+/// simulated on their live accounts. A pool that cannot be read keeps the constant product curve,
+/// and the reason is logged.
+async fn with_onchain_curves<A: AccountCache>(
+    loader: &RpcLoader<A>,
+    mint: &str,
+    decimals: u8,
+    price: f64,
+    exits: &[&PoolResource],
+    now: i64,
+) -> Vec<cashout_engine::PoolSnapshot> {
+    let mut ranked: Vec<(&PoolResource, cashout_engine::PoolSnapshot)> = exits
+        .iter()
+        .filter_map(|pool| {
+            engine_pools([*pool])
+                .pop()
+                .map(|snapshot| (*pool, snapshot))
+        })
+        .collect();
+    ranked.sort_by(|left, right| right.1.reserve_usd.total_cmp(&left.1.reserve_usd));
+    let mut tried = 0;
+    for (pool, snapshot) in ranked.iter_mut() {
+        if tried == ONCHAIN_POOLS_PER_TOKEN {
+            break;
+        }
+        if !ONCHAIN_DEX_IDS.contains(&pool.dex_id().unwrap_or_default()) {
+            continue;
+        }
+        tried += 1;
+        match crate::onchain::exit_curve(loader, pool, mint, decimals, price, now).await {
+            Ok(found) => {
+                snapshot.exit_curve = Some(std::sync::Arc::new(found.curve));
+                snapshot.fee_bps = found.fee_bps;
+            }
+            Err(error) => eprintln!(
+                "calibration: onchain model for pool {} failed: {error}; using constant product",
+                pool.attributes.address.as_deref().unwrap_or("unknown")
+            ),
+        }
+    }
+    ranked.into_iter().map(|(_, snapshot)| snapshot).collect()
 }
 
 /// The pool holding the most liquidity: its address and CoinGecko DEX id.
@@ -216,8 +280,10 @@ pub struct Sample {
     pub baseline_error_bps: Option<f64>,
 }
 
-/// The model in use. v1 counted every listed pool as depth; v2 counts only SOL and dollar pairs.
-pub const MODEL_VERSION: &str = "v2-exit-pairs";
+/// The model in use. v1 counted every listed pool as depth; v2 counts only SOL and dollar pairs;
+/// v3 also simulates concentrated pools on their live ticks or bins. Each version's baseline
+/// column holds the previous version's estimate for the same snapshot.
+pub const MODEL_VERSION: &str = "v3-onchain-clmm";
 const BASELINE_MODEL_VERSION: &str = "v1";
 
 impl Sample {
@@ -411,10 +477,11 @@ pub fn engine_pools<'a>(
 
 /// One calibration run over the tracked set. Stops early, keeping what it stored, if CoinGecko
 /// rate limits persist. Logs the counters, including the calls spent.
-pub async fn run_once<T: CgTransport, C: ResponseCache>(
+pub async fn run_once<T: CgTransport, C: ResponseCache, A: AccountCache>(
     db: &sqlx::PgPool,
     cg: &BudgetedClient<T, C>,
     jupiter: &JupiterClient,
+    onchain: Option<&RpcLoader<A>>,
     max_tokens: usize,
 ) -> Result<RunStats, sqlx::Error> {
     let started = Instant::now();
@@ -425,7 +492,7 @@ pub async fn run_once<T: CgTransport, C: ResponseCache>(
     let mut stats = RunStats::default();
     for mint in order {
         stats.tokens_tried += 1;
-        match sample_token(cg, jupiter, &mint).await {
+        match sample_token(cg, jupiter, onchain, &mint).await {
             TokenOutcome::Sampled {
                 samples,
                 snapshot_at,
@@ -465,6 +532,39 @@ pub async fn run_once<T: CgTransport, C: ResponseCache>(
     Ok(stats)
 }
 
+/// The account reader for concentrated pools, from `SOLANA_RPC_URL` (mainnet, reads only), with
+/// the Redis account cache when `REDIS_URL` connects. None, with a log line, when the URL is unset:
+/// calibration then uses the constant product curve for every pool.
+pub async fn onchain_loader_from_env()
+-> Option<RpcLoader<crate::onchain::SharedCache<crate::ingest::AnyCache>>> {
+    let Some(url) = std::env::var("SOLANA_RPC_URL")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        println!(
+            "calibration: SOLANA_RPC_URL not set; concentrated pools use the constant product curve"
+        );
+        return None;
+    };
+    let cache = match std::env::var("REDIS_URL") {
+        Ok(redis) if !redis.is_empty() => match crate::ingest::RedisCache::connect(&redis).await {
+            Ok(cache) => crate::ingest::AnyCache::Redis(cache),
+            Err(_) => crate::ingest::AnyCache::Memory(crate::ingest::MemoryCache::default()),
+        },
+        _ => crate::ingest::AnyCache::Memory(crate::ingest::MemoryCache::default()),
+    };
+    let http = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .ok()?;
+    Some(RpcLoader::new(
+        http,
+        url,
+        crate::onchain::SharedCache(cache),
+        crate::onchain::ACCOUNT_TTL_SECONDS,
+    ))
+}
+
 /// Runs calibration every `CALIBRATION_INTERVAL_SECONDS` until the process exits. A failed run
 /// is logged and the next one still starts on schedule. Never logs a key or URL.
 pub async fn run_forever() -> Result<(), String> {
@@ -481,6 +581,7 @@ pub async fn run_forever() -> Result<(), String> {
         .map_err(|_| "calibration could not connect to the database".to_owned())?;
     let cg = crate::ingest::client_from_env().await?;
     let jupiter = JupiterClient::new(jupiter_key);
+    let onchain = onchain_loader_from_env().await;
     let interval = interval_seconds(
         std::env::var("CALIBRATION_INTERVAL_SECONDS")
             .ok()
@@ -492,7 +593,7 @@ pub async fn run_forever() -> Result<(), String> {
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticker.tick().await;
-        if let Err(error) = run_once(&db, &cg, &jupiter, tokens).await {
+        if let Err(error) = run_once(&db, &cg, &jupiter, onchain.as_ref(), tokens).await {
             eprintln!("calibration: run failed: {error}");
         }
     }
@@ -553,7 +654,14 @@ mod tests {
             .map(|size| ok_json(&quote_json((size * 0.995 * 1e6) as u64)))
             .collect();
         let jupiter = JupiterClient::with_base_url("test", scripted_server(replies).await);
-        let TokenOutcome::Sampled { samples, .. } = sample_token(&cg, &jupiter, mint).await else {
+        let TokenOutcome::Sampled { samples, .. } = sample_token(
+            &cg,
+            &jupiter,
+            None::<&RpcLoader<cashout_clmm::rpc::NoCache>>,
+            mint,
+        )
+        .await
+        else {
             panic!("expected samples");
         };
         assert_eq!(samples.len(), 5);
@@ -574,7 +682,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pools_against_other_tokens_only_count_in_the_baseline() {
+    async fn pools_against_other_tokens_never_count_as_depth() {
         let mint = "Mint333";
         let sol = cashout_engine::pairs::EXIT_ASSETS[0];
         let pools = format!(
@@ -602,7 +710,14 @@ mod tests {
             .map(|size| ok_json(&quote_json((size * 0.5 * 1e6) as u64)))
             .collect();
         let jupiter = JupiterClient::with_base_url("test", scripted_server(replies).await);
-        let TokenOutcome::Sampled { samples, .. } = sample_token(&cg, &jupiter, mint).await else {
+        let TokenOutcome::Sampled { samples, .. } = sample_token(
+            &cg,
+            &jupiter,
+            None::<&RpcLoader<cashout_clmm::rpc::NoCache>>,
+            mint,
+        )
+        .await
+        else {
             panic!("expected samples");
         };
         let large = &samples.last().expect("a sample").0;
@@ -611,11 +726,10 @@ mod tests {
             large.main_pool.as_ref().map(|pool| pool.dex.as_str()),
             Some("pumpswap")
         );
+        // Without an account reader both models count the same exit pools on the constant
+        // product curve, so the estimate equals the baseline.
         let baseline = large.baseline_exit_usd.expect("baseline");
-        assert!(
-            large.predicted_exit_usd < baseline,
-            "the APED curve adds depth only in the baseline"
-        );
+        assert!((large.predicted_exit_usd - baseline).abs() < 1e-9);
     }
 
     #[tokio::test]
@@ -631,7 +745,13 @@ mod tests {
         let cg = BudgetedClient::with_backoff(cg, MemoryCache::default(), Duration::from_millis(1));
         let jupiter = JupiterClient::with_base_url("test", scripted_server(vec![]).await);
         assert!(matches!(
-            sample_token(&cg, &jupiter, mint).await,
+            sample_token(
+                &cg,
+                &jupiter,
+                None::<&RpcLoader<cashout_clmm::rpc::NoCache>>,
+                mint
+            )
+            .await,
             TokenOutcome::Skipped(_)
         ));
         assert_eq!(jupiter.calls(), 0);

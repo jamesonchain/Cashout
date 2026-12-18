@@ -32,7 +32,8 @@ async fn main() -> Result<(), String> {
             .as_deref()
             .or(std::env::var("CALIBRATION_MAX_TOKENS").ok().as_deref()),
     );
-    let stats = calibration::run_once(&db, &cg, &jupiter, tokens)
+    let onchain = calibration::onchain_loader_from_env().await;
+    let stats = calibration::run_once(&db, &cg, &jupiter, onchain.as_ref(), tokens)
         .await
         .map_err(|error| format!("calibration: {error}"))?;
     if stats.accepted == 0 {
