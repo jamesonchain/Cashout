@@ -10,6 +10,7 @@ pub mod math;
 pub mod concentrated;
 pub mod whirlpool;
 
+pub mod curve;
 pub mod dlmm;
 #[cfg(test)]
 mod fixture;
