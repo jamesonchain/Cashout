@@ -78,7 +78,7 @@ impl JupiterClient {
         if input_mint.is_empty() || output_mint.is_empty() || raw_amount == 0 {
             return Err(QuoteError::InvalidInput);
         }
-        for attempt in 0..3_u64 {
+        for attempt in 0..=JUPITER_MAX_RETRIES {
             tokio::time::sleep(Duration::from_millis(400)).await;
             let response = self
                 .client
@@ -95,9 +95,20 @@ impl JupiterClient {
                 .send()
                 .await
                 .map_err(|error| QuoteError::Transport(error.to_string()))?;
-            if response.status() == StatusCode::TOO_MANY_REQUESTS {
-                tokio::time::sleep(Duration::from_secs(attempt + 1)).await;
+            let status = response.status();
+            if (status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
+                && attempt < JUPITER_MAX_RETRIES
+            {
+                let retry_after = response
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| value.trim().parse::<u64>().ok());
+                tokio::time::sleep(jupiter_backoff(attempt, retry_after)).await;
                 continue;
+            }
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                return Err(QuoteError::RateLimited);
             }
             return response
                 .error_for_status()
