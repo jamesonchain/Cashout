@@ -46,6 +46,18 @@ pub fn pool_type_for_route_label(label: &str) -> PoolType {
     }
 }
 
+/// Where a sample's estimate came from: the main pool's DEX when the sample recorded it,
+/// otherwise Jupiter's route label for older samples.
+pub fn venue(main_pool_dex: Option<&str>, route_label: &str) -> (String, PoolType) {
+    match main_pool_dex.filter(|dex| !dex.is_empty() && *dex != "unknown") {
+        Some(dex) => (dex.to_owned(), pool_type_for_dex_id(dex)),
+        None => (
+            route_label.to_owned(),
+            pool_type_for_route_label(route_label),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +96,21 @@ mod tests {
             PoolType::ConstantProduct
         );
         assert_eq!(pool_type_for_route_label("Scorch"), PoolType::Other);
+    }
+
+    #[test]
+    fn venue_prefers_the_recorded_main_pool() {
+        assert_eq!(
+            venue(Some("orca"), "Raydium"),
+            ("orca".to_owned(), PoolType::Concentrated)
+        );
+        assert_eq!(
+            venue(None, "Raydium"),
+            ("Raydium".to_owned(), PoolType::ConstantProduct)
+        );
+        assert_eq!(
+            venue(Some("unknown"), "Whirlpool"),
+            ("Whirlpool".to_owned(), PoolType::Concentrated)
+        );
     }
 }
