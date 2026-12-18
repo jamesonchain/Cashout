@@ -1,0 +1,11 @@
+[package]
+name = "cashout-clmm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Decodes concentrated liquidity pool accounts and simulates sells across ticks and bins."
+
+[dependencies]
+
+[lints]
+workspace = true

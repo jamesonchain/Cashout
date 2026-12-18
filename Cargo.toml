@@ -2,6 +2,7 @@
 members = [
     "crates/engine",
     "crates/coingecko",
+    "crates/clmm",
     "services/api",
     "services/worker",
     "programs/depth_registry",
