@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { AccuracyData, getApiOrNull } from "@/app/components/api";
+import { AccuracyData, BreakdownData, getApiOrNull } from "@/app/components/api";
 import { ErrorState } from "@/app/components/shared";
 import { AccuracyView } from "./accuracy-view";
 
@@ -7,10 +7,17 @@ import { AccuracyView } from "./accuracy-view";
 // API never bakes in an error page.
 export const dynamic = "force-dynamic";
 
+/** The model version the calibration worker runs now. */
+const CURRENT_MODEL = "v3-onchain-clmm";
+
 export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses.", openGraph: { title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." }, twitter: { card: "summary_large_image", title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." } };
 
 export default async function AccuracyPage() {
-  const data = await getApiOrNull<AccuracyData>("/v1/accuracy", 60);
+  const [data, current, exitPairs] = await Promise.all([
+    getApiOrNull<AccuracyData>("/v1/accuracy", 60),
+    getApiOrNull<BreakdownData>(`/v1/accuracy/breakdown?model=${CURRENT_MODEL}`, 60),
+    getApiOrNull<BreakdownData>("/v1/accuracy/breakdown?model=v2-exit-pairs", 60),
+  ]);
   if (!data) {
     return (
       <main className="accuracy-page">
@@ -19,5 +26,5 @@ export default async function AccuracyPage() {
       </main>
     );
   }
-  return <AccuracyView data={data} />;
+  return <AccuracyView data={data} current={current} steps={{ exitPairs: exitPairs?.model_comparison ?? null, onchain: current?.model_comparison ?? null }} />;
 }
