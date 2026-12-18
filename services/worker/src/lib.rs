@@ -4,6 +4,7 @@ pub mod calibration;
 pub mod cg;
 pub mod health;
 pub mod ingest;
+pub mod onchain;
 pub mod registry;
 
 #[cfg(test)]
