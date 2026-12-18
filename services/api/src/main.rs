@@ -27,8 +27,6 @@ use std::{
 };
 use tracing::info;
 
-// Wired into the accuracy breakdown endpoint in a later commit.
-#[allow(dead_code)]
 mod breakdown;
 mod market;
 mod onchain;
@@ -1397,6 +1395,18 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
         rejection_reasons,
     }))
 }
+/// Median and p90 error by venue, pool type and size bucket over every accepted sample.
+async fn accuracy_breakdown(
+    State(state): State<AppState>,
+) -> Result<Json<breakdown::Breakdown>, ApiError> {
+    let rows = sqlx::query_as::<_, breakdown::Row>(
+        "SELECT size_bucket, dex, main_pool_dex, error_bps FROM accuracy_samples WHERE accepted = TRUE",
+    )
+    .fetch_all(&state.db)
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    Ok(Json(breakdown::breakdown(&rows)))
+}
 async fn discovery(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<serde_json::Value>>, ApiError> {
@@ -1640,6 +1650,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/resolve/{address}", get(resolve))
         .route("/v1/wallet/{address}", get(wallet))
         .route("/v1/accuracy", get(accuracy))
+        .route("/v1/accuracy/breakdown", get(accuracy_breakdown))
         .route("/v1/discovery", get(discovery))
         .route("/v1/registry", get(registry))
         .with_state(state)
