@@ -31,5 +31,6 @@ describe("accuracy helpers", () => {
   });
   it("orders size buckets by size", () => {
     expect(["$10,000", "$100", "$1,000"].sort(sizeOrder)).toEqual(["$100", "$1,000", "$10,000"]);
+    expect(["$100,000", "unknown", "$5,000", "$25,000", "$100"].sort(sizeOrder)).toEqual(["$100", "$5,000", "$25,000", "$100,000", "unknown"]);
   });
 });
