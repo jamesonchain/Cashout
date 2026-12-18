@@ -332,11 +332,25 @@ pub async fn last_sampled(
     Ok(rows.into_iter().collect())
 }
 
-/// Engine pool snapshots from CoinGecko pools: reserve and 24 hour volume, with the engine's
-/// current fixed 30 bps fee and a depth factor of one. Pools without a reserve are dropped.
-pub fn engine_pools(pools: &[PoolResource]) -> Vec<cashout_engine::PoolSnapshot> {
+/// Pools that pay out SOL, USDC or USDT when the token is sold. Pools without pairing data are
+/// kept, since nothing says they are not an exit.
+pub fn exit_pools<'a>(mint: &str, pools: &'a [PoolResource]) -> Vec<&'a PoolResource> {
     pools
         .iter()
+        .filter(|pool| match (pool.base_mint(), pool.quote_mint()) {
+            (Some(base), Some(quote)) => cashout_engine::pairs::is_exit_pool(mint, base, quote),
+            _ => true,
+        })
+        .collect()
+}
+
+/// Engine pool snapshots from CoinGecko pools: reserve and 24 hour volume, with the engine's
+/// current fixed 30 bps fee and a depth factor of one. Pools without a reserve are dropped.
+pub fn engine_pools<'a>(
+    pools: impl IntoIterator<Item = &'a PoolResource>,
+) -> Vec<cashout_engine::PoolSnapshot> {
+    pools
+        .into_iter()
         .filter_map(|pool| {
             Some(cashout_engine::PoolSnapshot {
                 reserve_usd: parse_usd(pool.attributes.reserve_in_usd.as_deref())?,
@@ -642,6 +656,24 @@ mod tests {
             sampling_order(&tracked, &last, 10),
             vec!["c", "b", "d", "a"]
         );
+    }
+
+    #[test]
+    fn exit_pools_drop_pairs_against_other_tokens() {
+        let sol = cashout_engine::pairs::EXIT_ASSETS[0];
+        let body = format!(
+            r#"{{"data":[
+            {{"attributes":{{"address":"main","reserve_in_usd":"35769"}},"relationships":{{"base_token":{{"data":{{"id":"solana_JIMMY"}}}},"quote_token":{{"data":{{"id":"solana_{sol}"}}}}}}}},
+            {{"attributes":{{"address":"curve","reserve_in_usd":"21427"}},"relationships":{{"base_token":{{"data":{{"id":"solana_APED"}}}},"quote_token":{{"data":{{"id":"solana_JIMMY"}}}}}}}},
+            {{"attributes":{{"address":"unlabelled","reserve_in_usd":"100"}}}}
+        ]}}"#
+        );
+        let pools: PoolEnvelope = serde_json::from_str(&body).expect("decode");
+        let kept: Vec<_> = exit_pools("JIMMY", &pools.data)
+            .iter()
+            .map(|pool| pool.attributes.address.clone().unwrap_or_default())
+            .collect();
+        assert_eq!(kept, ["main", "unlabelled"]);
     }
 
     #[test]
