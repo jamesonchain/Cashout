@@ -119,6 +119,38 @@ pub fn decode_tick_array(
     Ok((start, ticks))
 }
 
+impl Whirlpool {
+    /// The pool ready to simulate, from its decoded tick arrays. `arrays` holds each array's
+    /// start tick and initialized ticks; the known range spans the fetched arrays.
+    pub fn concentrated(
+        &self,
+        arrays: &[(i32, Vec<crate::concentrated::TickLiquidity>)],
+    ) -> crate::concentrated::ConcentratedPool {
+        let span = TICK_ARRAY_SIZE * i32::from(self.tick_spacing);
+        let low = arrays
+            .iter()
+            .map(|(start, _)| *start)
+            .min()
+            .unwrap_or(self.tick_current_index);
+        let high = arrays
+            .iter()
+            .map(|(start, _)| *start + span)
+            .max()
+            .unwrap_or(self.tick_current_index);
+        crate::concentrated::ConcentratedPool {
+            sqrt_price: crate::math::sqrt_price_from_x64(self.sqrt_price_x64),
+            tick_current: self.tick_current_index,
+            liquidity: self.liquidity,
+            fee_rate: self.fee_fraction(),
+            ticks: arrays
+                .iter()
+                .flat_map(|(_, ticks)| ticks.iter().copied())
+                .collect(),
+            known_range: (low, high),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,6 +255,48 @@ mod tests {
                 liquidity_net: -5_000
             }]
         );
+    }
+
+    #[test]
+    fn simulated_sells_match_the_recorded_direct_jupiter_quotes() {
+        let json = fixture::load("whirlpool-Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE.json");
+        let pool = Whirlpool::decode(&fixture::account(&json, "/pool_data")).expect("pool");
+        let arrays: Vec<_> = json["tick_arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .enumerate()
+            .filter(|(_, array)| !array["data"].is_null())
+            .map(|(index, _)| {
+                decode_tick_array(
+                    &fixture::account(&json, &format!("/tick_arrays/{index}/data")),
+                    pool.tick_spacing,
+                )
+                .expect("array")
+            })
+            .collect();
+        let simulated = pool.concentrated(&arrays);
+        for quote in json["quotes"].as_array().expect("quotes") {
+            let amount_in: f64 = quote["amount_in"]
+                .as_str()
+                .expect("in")
+                .parse()
+                .expect("number");
+            let expected: f64 = quote["amount_out"]
+                .as_str()
+                .expect("out")
+                .parse()
+                .expect("number");
+            // SOL is token A, so selling it is a to b.
+            let result = simulated.sell(amount_in, true);
+            let error_bps = (result.amount_out - expected).abs() / expected * 10_000.0;
+            println!(
+                "{amount_in} lamports: simulated {} against {expected}, {error_bps:.2} bps",
+                result.amount_out
+            );
+            assert!(!result.exhausted_known_range);
+            assert!(error_bps < 0.5, "{amount_in}: {error_bps:.2} bps");
+        }
     }
 
     #[test]
