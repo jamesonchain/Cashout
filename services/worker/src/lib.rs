@@ -8,6 +8,8 @@ pub mod registry;
 
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 pub const JUPITER_QUOTE_URL: &str = "https://api.jup.ag/swap/v1/quote";
@@ -59,15 +61,30 @@ pub struct JupiterClient {
     client: Client,
     api_key: String,
     base_url: String,
+    calls: Arc<AtomicU32>,
+    rate_limited: Arc<AtomicU32>,
 }
 
 impl JupiterClient {
     pub fn new(api_key: impl Into<String>) -> Self {
+        Self::with_base_url(api_key, JUPITER_QUOTE_URL)
+    }
+    pub fn with_base_url(api_key: impl Into<String>, base_url: impl Into<String>) -> Self {
         Self {
             client: Client::new(),
             api_key: api_key.into(),
-            base_url: JUPITER_QUOTE_URL.to_owned(),
+            base_url: base_url.into(),
+            calls: Arc::default(),
+            rate_limited: Arc::default(),
         }
+    }
+    /// HTTP requests sent, retries included.
+    pub fn calls(&self) -> u32 {
+        self.calls.load(Ordering::Relaxed)
+    }
+    /// 429 replies received.
+    pub fn rate_limited(&self) -> u32 {
+        self.rate_limited.load(Ordering::Relaxed)
     }
     pub async fn quote(
         &self,
@@ -80,6 +97,7 @@ impl JupiterClient {
         }
         for attempt in 0..=JUPITER_MAX_RETRIES {
             tokio::time::sleep(Duration::from_millis(400)).await;
+            self.calls.fetch_add(1, Ordering::Relaxed);
             let response = self
                 .client
                 .get(&self.base_url)
@@ -96,6 +114,9 @@ impl JupiterClient {
                 .await
                 .map_err(|error| QuoteError::Transport(error.to_string()))?;
             let status = response.status();
+            if status == StatusCode::TOO_MANY_REQUESTS {
+                self.rate_limited.fetch_add(1, Ordering::Relaxed);
+            }
             if (status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
                 && attempt < JUPITER_MAX_RETRIES
             {
@@ -222,6 +243,39 @@ mod tests {
         assert_eq!(jupiter_backoff(0, Some(7)), Duration::from_secs(7));
         assert_eq!(jupiter_backoff(0, Some(600)), Duration::from_secs(30));
     }
+    /// Serves the scripted replies in order on a local port, one per connection.
+    async fn scripted_server(replies: Vec<&'static str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            for reply in replies {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buffer = [0_u8; 4096];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket.write_all(reply.as_bytes()).await;
+            }
+        });
+        format!("http://{address}/quote")
+    }
+
+    #[tokio::test]
+    async fn quote_retries_a_429_and_counts_every_call() {
+        let body = r#"{"inputMint":"A","inAmount":"10","outputMint":"B","outAmount":"990000","priceImpactPct":"0.01","routePlan":[{"swapInfo":{"label":"Whirlpool","ammKey":"pool"}}]}"#;
+        let ok: &'static str = Box::leak(format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).into_boxed_str());
+        let limited = "HTTP/1.1 429 Too Many Requests\r\nretry-after: 0\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+        let url = scripted_server(vec![limited, ok]).await;
+        let client = JupiterClient::with_base_url("test", url);
+        let quote = client.quote("A", "B", 10).await.expect("quote after retry");
+        assert_eq!(quote.out_amount, "990000");
+        assert_eq!(client.calls(), 2);
+        assert_eq!(client.rate_limited(), 1);
+    }
+
     #[test]
     fn multiplier_is_guarded() {
         assert_eq!(update_depth_multiplier(1.0, 100.0), 2.0);
