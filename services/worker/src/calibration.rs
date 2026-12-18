@@ -354,6 +354,62 @@ pub fn engine_pools(pools: &[PoolResource]) -> Vec<cashout_engine::PoolSnapshot>
         .collect()
 }
 
+/// One calibration run over the tracked set. Stops early, keeping what it stored, if CoinGecko
+/// rate limits persist. Logs the counters, including the calls spent.
+pub async fn run_once<T: CgTransport, C: ResponseCache>(
+    db: &sqlx::PgPool,
+    cg: &BudgetedClient<T, C>,
+    jupiter: &JupiterClient,
+    max_tokens: usize,
+) -> Result<RunStats, sqlx::Error> {
+    let started = Instant::now();
+    let (cg_calls, cg_hits, cg_limited) = (cg.calls(), cg.cache_hits(), cg.rate_limited());
+    let (jup_calls, jup_limited) = (jupiter.calls(), jupiter.rate_limited());
+    let tracked = crate::ingest::tracked_mints(db).await?;
+    let order = sampling_order(&tracked, &last_sampled(db).await?, max_tokens);
+    let mut stats = RunStats::default();
+    for mint in order {
+        stats.tokens_tried += 1;
+        match sample_token(cg, jupiter, &mint).await {
+            TokenOutcome::Sampled {
+                samples,
+                snapshot_at,
+            } => {
+                if !samples.is_empty() {
+                    stats.tokens_sampled += 1;
+                }
+                for (sample, quote_at) in samples {
+                    persist(db, &sample, snapshot_at, quote_at).await?;
+                    if sample.rejection.is_none() {
+                        stats.accepted += 1;
+                    } else {
+                        stats.rejected += 1;
+                    }
+                }
+            }
+            TokenOutcome::Skipped(reason) => {
+                stats.skipped += 1;
+                eprintln!("calibration: skip {mint}: {reason}");
+            }
+            TokenOutcome::RateLimited => {
+                stats.skipped += 1;
+                eprintln!(
+                    "calibration: CoinGecko rate limit held after retries; stopping this run"
+                );
+                break;
+            }
+        }
+    }
+    stats.coingecko_calls = cg.calls() - cg_calls;
+    stats.coingecko_cache_hits = cg.cache_hits() - cg_hits;
+    stats.coingecko_rate_limited = cg.rate_limited() - cg_limited;
+    stats.jupiter_calls = jupiter.calls() - jup_calls;
+    stats.jupiter_rate_limited = jupiter.rate_limited() - jup_limited;
+    stats.seconds = started.elapsed().as_secs_f64();
+    println!("{}", stats.log_line());
+    Ok(stats)
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
