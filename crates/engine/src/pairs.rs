@@ -11,6 +11,14 @@ pub const EXIT_ASSETS: [&str; 3] = [
     "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
 ];
 
+/// Decimals of an exit asset: 9 for wrapped SOL, 6 for USDC and USDT.
+pub fn exit_asset_decimals(mint: &str) -> Option<u8> {
+    match EXIT_ASSETS.iter().position(|asset| *asset == mint)? {
+        0 => Some(9),
+        _ => Some(6),
+    }
+}
+
 /// True when the pool trades `token` against SOL, USDC or USDT, on either side.
 pub fn is_exit_pool(token: &str, base: &str, quote: &str) -> bool {
     (base == token && EXIT_ASSETS.contains(&quote))
@@ -31,5 +39,13 @@ mod tests {
         // A launch curve quoted in the token pays out the other token.
         assert!(!is_exit_pool(TOKEN, OTHER, TOKEN));
         assert!(!is_exit_pool(TOKEN, TOKEN, OTHER));
+    }
+
+    #[test]
+    fn exit_assets_know_their_decimals() {
+        assert_eq!(exit_asset_decimals(EXIT_ASSETS[0]), Some(9));
+        assert_eq!(exit_asset_decimals(EXIT_ASSETS[1]), Some(6));
+        assert_eq!(exit_asset_decimals(EXIT_ASSETS[2]), Some(6));
+        assert_eq!(exit_asset_decimals(TOKEN), None);
     }
 }
