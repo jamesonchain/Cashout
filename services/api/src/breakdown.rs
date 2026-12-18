@@ -1,6 +1,8 @@
 //! Accuracy broken down by venue, pool type and size, to find where the error comes from.
 
+use crate::stats::{Metric, metric};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// How a pool prices a swap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -46,15 +48,90 @@ pub fn pool_type_for_route_label(label: &str) -> PoolType {
     }
 }
 
+/// The main pool DEX when the sample recorded a usable one.
+fn recorded(main_pool_dex: Option<&str>) -> Option<&str> {
+    main_pool_dex.filter(|dex| !dex.is_empty() && *dex != "unknown")
+}
+
 /// Where a sample's estimate came from: the main pool's DEX when the sample recorded it,
 /// otherwise Jupiter's route label for older samples.
 pub fn venue(main_pool_dex: Option<&str>, route_label: &str) -> (String, PoolType) {
-    match main_pool_dex.filter(|dex| !dex.is_empty() && *dex != "unknown") {
+    match recorded(main_pool_dex) {
         Some(dex) => (dex.to_owned(), pool_type_for_dex_id(dex)),
         None => (
             route_label.to_owned(),
             pool_type_for_route_label(route_label),
         ),
+    }
+}
+
+/// One accepted sample, as stored.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Row {
+    pub size_bucket: String,
+    pub dex: String,
+    pub main_pool_dex: Option<String>,
+    pub error_bps: i32,
+}
+
+#[derive(Serialize)]
+pub struct Breakdown {
+    pub samples: usize,
+    /// Samples whose venue is the recorded main pool, against Jupiter's route for older ones.
+    pub samples_with_main_pool: usize,
+    pub overall: Metric,
+    pub by_dex: BTreeMap<String, Metric>,
+    pub by_pool_type: BTreeMap<PoolType, Metric>,
+    pub by_size_bucket: BTreeMap<String, Metric>,
+    pub by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, Metric>>,
+}
+
+fn summarize<K: Ord>(groups: BTreeMap<K, Vec<f64>>) -> BTreeMap<K, Metric> {
+    groups
+        .into_iter()
+        .map(|(key, values)| (key, metric(&values)))
+        .collect()
+}
+
+/// Median and p90 absolute error for every group.
+pub fn breakdown(rows: &[Row]) -> Breakdown {
+    let mut all = Vec::with_capacity(rows.len());
+    let mut by_dex: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut by_type: BTreeMap<PoolType, Vec<f64>> = BTreeMap::new();
+    let mut by_size: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    let mut by_type_size: BTreeMap<PoolType, BTreeMap<String, Vec<f64>>> = BTreeMap::new();
+    let mut with_main_pool = 0;
+    for row in rows {
+        let error = f64::from(row.error_bps);
+        let (dex, pool_type) = venue(row.main_pool_dex.as_deref(), &row.dex);
+        if recorded(row.main_pool_dex.as_deref()).is_some() {
+            with_main_pool += 1;
+        }
+        all.push(error);
+        by_dex.entry(dex).or_default().push(error);
+        by_type.entry(pool_type).or_default().push(error);
+        by_size
+            .entry(row.size_bucket.clone())
+            .or_default()
+            .push(error);
+        by_type_size
+            .entry(pool_type)
+            .or_default()
+            .entry(row.size_bucket.clone())
+            .or_default()
+            .push(error);
+    }
+    Breakdown {
+        samples: rows.len(),
+        samples_with_main_pool: with_main_pool,
+        overall: metric(&all),
+        by_dex: summarize(by_dex),
+        by_pool_type: summarize(by_type),
+        by_size_bucket: summarize(by_size),
+        by_pool_type_and_size: by_type_size
+            .into_iter()
+            .map(|(pool_type, sizes)| (pool_type, summarize(sizes)))
+            .collect(),
     }
 }
 
@@ -96,6 +173,40 @@ mod tests {
             PoolType::ConstantProduct
         );
         assert_eq!(pool_type_for_route_label("Scorch"), PoolType::Other);
+    }
+
+    fn row(size: &str, dex: &str, main: Option<&str>, error: i32) -> Row {
+        Row {
+            size_bucket: size.to_owned(),
+            dex: dex.to_owned(),
+            main_pool_dex: main.map(str::to_owned),
+            error_bps: error,
+        }
+    }
+
+    #[test]
+    fn breakdown_groups_by_venue_type_and_size() {
+        let rows = vec![
+            row("$100", "Raydium", Some("orca"), 10),
+            row("$100", "Raydium", Some("orca"), 30),
+            row("$100,000", "Pump.fun Amm", None, 900),
+            row("$100,000", "Raydium", Some("raydium"), 100),
+        ];
+        let result = breakdown(&rows);
+        assert_eq!(result.samples, 4);
+        assert_eq!(result.samples_with_main_pool, 3);
+        assert_eq!(result.by_dex["orca"].count, 2);
+        assert_eq!(result.by_dex["orca"].median_abs_error_bps, 10.0);
+        assert_eq!(result.by_dex["orca"].p90_abs_error_bps, 30.0);
+        assert_eq!(result.by_pool_type[&PoolType::ConstantProduct].count, 2);
+        assert_eq!(result.by_pool_type[&PoolType::Concentrated].count, 2);
+        assert_eq!(result.by_size_bucket["$100,000"].p90_abs_error_bps, 900.0);
+        assert_eq!(
+            result.by_pool_type_and_size[&PoolType::ConstantProduct]["$100,000"].count,
+            2
+        );
+        let json = serde_json::to_value(&result).expect("serializes");
+        assert_eq!(json["by_pool_type"]["concentrated"]["count"], 2);
     }
 
     #[test]
