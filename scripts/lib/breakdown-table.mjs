@@ -20,3 +20,11 @@ export function formatTable(title, groups, order) {
   const line = (row) => row.map((cell, column) => (column === 0 ? cell.padEnd(widths[column]) : cell.padStart(widths[column]))).join("  ");
   return [title, line(rows[0]), ...rows.slice(1).map(line)].join("\n");
 }
+
+/** Formats size bucket to median signed error in bps, smallest size first. */
+export function formatBias(title, sizes) {
+  const entries = Object.entries(sizes).sort(([a], [b]) => bySize(a, b));
+  const rows = [["Size", "Median signed bps"], ...entries.map(([size, value]) => [size, `${value > 0 ? "+" : ""}${Math.round(value)}`])];
+  const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
+  return [title, ...rows.map((row) => `${row[0].padEnd(widths[0])}  ${row[1].padStart(widths[1])}`)].join("\n");
+}
