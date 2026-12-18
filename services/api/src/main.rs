@@ -1510,7 +1510,7 @@ async fn build_registry(state: &AppState) -> Result<serde_json::Value, ApiError>
 }
 async fn docs() -> Json<serde_json::Value> {
     Json(
-        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/discovery": {}, "/v1/registry": {}, "/v1/token/{mint}/trades": {}, "/v1/resolve/{address}": {} } }),
+        serde_json::json!({ "openapi": "3.1.0", "info": { "title": "Cashout API", "version": "0.1.0" }, "paths": { "/healthz": {}, "/v1/token/{mint}": {}, "/v1/token/{mint}/exit": {}, "/v1/token/{mint}/curve": {}, "/v1/token/{mint}/stream": {}, "/v1/wallet/{address}": {}, "/v1/accuracy": {}, "/v1/accuracy/breakdown": {}, "/v1/discovery": {}, "/v1/registry": {}, "/v1/token/{mint}/trades": {}, "/v1/resolve/{address}": {} } }),
     )
 }
 
