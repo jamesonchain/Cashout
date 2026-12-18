@@ -23,6 +23,10 @@ export type AccuracySample = { mint: string; symbol: string | null; size_usd: nu
 export type Metric = { count: number; median_abs_error_bps: number; p90_abs_error_bps: number };
 export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number; rejection_reasons: Record<string, number> };
 
+export type ComparedMetric = { current: Metric; baseline: Metric };
+export type ModelComparison = { samples: number; current: Metric; baseline: Metric; by_size_bucket: Record<string, ComparedMetric> };
+export type BreakdownData = { samples: number; overall: Metric; by_dex: Record<string, Metric>; by_pool_type: Record<string, Metric>; by_size_bucket: Record<string, Metric>; model_comparison: ModelComparison | null };
+
 export type DiscoveryToken = { mint: string; symbol: string; name: string };
 
 export class ApiError extends Error {
