@@ -473,6 +473,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             fee_bps: 30.0,
             effective_depth_factor: 1.0,
             volume_24h_usd: pool.volume_24h_usd,
+            exit_curve: None,
         })
         .collect::<Vec<_>>();
     if snapshots.is_empty() {
@@ -921,6 +922,7 @@ async fn wallet_exit(
                         .and_then(|value| value.h24.as_deref()),
                 )
                 .unwrap_or(0.0),
+                exit_curve: None,
             })
         })
         .collect::<Vec<_>>();

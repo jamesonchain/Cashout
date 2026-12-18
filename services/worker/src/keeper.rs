@@ -474,6 +474,7 @@ fn build_updates(rows: &[SnapshotRow]) -> Vec<RegistryUpdate> {
                 fee_bps: 30.0,
                 effective_depth_factor: 1.0,
                 volume_24h_usd: row.volume_24h_usd,
+                exit_curve: None,
             });
         }
     }
