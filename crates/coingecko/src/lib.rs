@@ -59,6 +59,20 @@ impl Relationships {
             .as_ref()
             .map(|data| data.id.as_str())
     }
+    /// The base token's mint: the id with its `{network}_` prefix removed.
+    pub fn base_mint(&self) -> Option<&str> {
+        token_address(self.base_token.as_ref()?)
+    }
+    /// The quote token's mint: the id with its `{network}_` prefix removed.
+    pub fn quote_mint(&self) -> Option<&str> {
+        token_address(self.quote_token.as_ref()?)
+    }
+}
+
+/// Token relationship ids read `{network}_{address}`, for example `solana_So111...`.
+fn token_address(link: &RelationshipLink) -> Option<&str> {
+    let id = link.data.as_ref()?.id.as_str();
+    id.split_once('_').map(|(_, address)| address)
 }
 
 #[derive(Debug, Deserialize)]
@@ -437,6 +451,8 @@ mod tests {
             .as_ref()
             .expect("relationships");
         assert_eq!(relationships.dex_id(), Some("raydium"));
+        assert_eq!(relationships.base_mint(), Some("6AJc"));
+        assert_eq!(relationships.quote_mint(), Some("So11"));
         let trades = r#"{"data":[{"id":"t1","type":"trade","attributes":{"block_number":1,"block_timestamp":"2026-12-08T21:54:00Z","from_token_address":"6AJc","from_token_amount":"32.5","is_anomalous":false,"kind":"sell","price_from_in_currency_token":"0.0001","price_from_in_usd":"0.0066","price_to_in_currency_token":"1","price_to_in_usd":"59.98","to_token_address":"So11","to_token_amount":"0.0035","tx_from_address":"abc","tx_hash":"hash1","volume_in_usd":"0.21"}}],"meta":{}}"#;
         let parsed: ApiListResponse<Resource<TradeAttributes>> =
             serde_json::from_str(trades).expect("trades decode");
