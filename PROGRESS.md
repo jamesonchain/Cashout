@@ -468,3 +468,57 @@ Scoreboard after the pass (all accepted samples, both passes):
 | $100,000 | 43 | 659 | 10,516 |
 
 The median rose from 63 to 89 bps because the new large sizes are much harder for the constant product model. The tracked set is 51 mints, so reaching 2,000 samples takes about seven more passes. On Railway at the default settings that is under four hours.
+
+## Phase 2, Sub step B: where the error is, 2026-12-18
+
+`GET /v1/accuracy/breakdown` and `pnpm accuracy:breakdown` report median and p90 absolute error by venue, pool type and size. They also report the median signed error, which shows whether the engine is above or below the quote.
+
+The venue is the main pool's CoinGecko DEX id when the sample recorded one, otherwise Jupiter's route label. Pool types were checked against the owner program of live pools:
+- **Concentrated:** `orca` (Whirlpool), `raydium-clmm`, `meteora` (DLMM), `meteora-dlmm-pro`, `pancakeswap-v3-solana`.
+- **Constant product:** `raydium` (AMM v4 and CPMM), `pumpswap`, `meteora-damm-v2`.
+- **Bonding curve:** `pump-fun`, `meteora-dbc`, `raydium-launchlab`.
+- **Other:** `defituna`, `hadron` and unknown labels; not classified without reading their code.
+
+Results on 880 accepted samples, 623 with a recorded main pool (median 101 bps, p90 1,821 bps):
+
+| Pool type | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| Constant product | 854 | 103 | 1,829 |
+| Concentrated | 21 | 89 | 1,309 |
+| Other | 5 | 17 | 32 |
+
+| Size | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| $100 | 217 | 38 | 158 |
+| $1,000 | 215 | 76 | 436 |
+| $5,000 | 130 | 126 | 1,780 |
+| $10,000 | 86 | 150 | 2,003 |
+| $25,000 | 124 | 271 | 6,040 |
+| $100,000 | 108 | 659 | 10,802 |
+
+| Main pool or route | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| pumpswap | 383 | 379 | 4,950 |
+| raydium | 240 | 25 | 261 |
+| Pump.fun Amm (route) | 144 | 128 | 1,323 |
+| Raydium (route) | 85 | 37 | 68 |
+| Meteora DLMM (route) | 19 | 101 | 3,596 |
+
+Median signed error on constant product pools, from a local run on 780 of these samples:
+
+| Size | Median signed bps |
+|---|---|
+| $100 | +17 |
+| $1,000 | +48 |
+| $5,000 | +100 |
+| $10,000 | +101 |
+| $25,000 | +261 |
+| $100,000 | +659 |
+
+The engine is above the quote almost every time, and by more as size grows. That points to overstated depth, not wrong curve math.
+
+The largest error source is constant product, specifically PumpSwap main pools at large sizes. Concentrated pools hold 21 samples, too few to rank yet.
+
+The cause found so far: CoinGecko lists every pool that holds a token, including launch curves of other tokens quoted in it. For JIMMY, 12 `pump-fun` pools such as "APED / JIMMY" hold about 78K of the 115K dollars of listed liquidity. Selling JIMMY into them buys APED, not dollars, but the engine counted them as exit depth.
+
+Next: count only SOL, USDC and USDT pairs as depth, and score the change against the old model on the same quotes before keeping it. The concentrated pool simulations follow.
