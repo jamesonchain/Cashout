@@ -181,6 +181,29 @@ impl RunStats {
     }
 }
 
+/// USDC and USDT: their own exit is the dollar, so sampling them says nothing about the engine.
+pub const SKIPPED_MINTS: [&str; 2] = [
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+];
+
+/// Tracked mints to sample this run: never sampled first, then the least recently sampled, so
+/// the whole tracked set rotates through over successive runs. Stablecoins are skipped.
+pub fn sampling_order(
+    tracked: &[String],
+    last_sampled: &std::collections::HashMap<String, i64>,
+    max_tokens: usize,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut queue: Vec<&String> = tracked
+        .iter()
+        .filter(|mint| !SKIPPED_MINTS.contains(&mint.as_str()) && seen.insert(mint.as_str()))
+        .collect();
+    // Stable sort keeps the tracked order among ties.
+    queue.sort_by_key(|mint| last_sampled.get(mint.as_str()).copied().unwrap_or(i64::MIN));
+    queue.into_iter().take(max_tokens).cloned().collect()
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -285,6 +308,24 @@ mod tests {
         assert_eq!(
             stats.log_line(),
             "calibration: tokens_tried=4 tokens_sampled=3 accepted=14 rejected=1 skipped=1 coingecko_calls=8 coingecko_cache_hits=0 coingecko_rate_limited=0 jupiter_calls=16 jupiter_rate_limited=1 seconds=41.2"
+        );
+    }
+
+    #[test]
+    fn sampling_rotates_oldest_first_and_skips_stablecoins() {
+        let tracked: Vec<String> = ["a", "b", SKIPPED_MINTS[0], "c", "a", "d"]
+            .iter()
+            .map(|mint| mint.to_string())
+            .collect();
+        let last = std::collections::HashMap::from([
+            ("a".to_owned(), 300),
+            ("b".to_owned(), 100),
+            ("d".to_owned(), 200),
+        ]);
+        assert_eq!(sampling_order(&tracked, &last, 3), vec!["c", "b", "d"]);
+        assert_eq!(
+            sampling_order(&tracked, &last, 10),
+            vec!["c", "b", "d", "a"]
         );
     }
 
