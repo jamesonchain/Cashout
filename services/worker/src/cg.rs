@@ -96,6 +96,33 @@ pub struct PoolEnvelope {
 #[derive(Debug, Deserialize)]
 pub struct PoolResource {
     pub attributes: PoolAttrs,
+    #[serde(default)]
+    pub relationships: Option<PoolRelationships>,
+}
+/// JSON:API relationships on a pool. Only the DEX is read here.
+#[derive(Debug, Deserialize)]
+pub struct PoolRelationships {
+    pub dex: Option<RelationshipLink>,
+}
+#[derive(Debug, Deserialize)]
+pub struct RelationshipLink {
+    pub data: Option<RelationshipId>,
+}
+#[derive(Debug, Deserialize)]
+pub struct RelationshipId {
+    pub id: String,
+}
+impl PoolResource {
+    /// CoinGecko's DEX id for this pool, such as `raydium-clmm` or `orca`.
+    pub fn dex_id(&self) -> Option<&str> {
+        self.relationships
+            .as_ref()?
+            .dex
+            .as_ref()?
+            .data
+            .as_ref()
+            .map(|data| data.id.as_str())
+    }
 }
 #[derive(Debug, Deserialize)]
 pub struct PoolAttrs {
@@ -132,4 +159,18 @@ pub fn parse_usd(value: Option<&str>) -> Option<f64> {
     value
         .and_then(|text| text.parse::<f64>().ok())
         .filter(|number| number.is_finite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_reads_its_dex_id_and_tolerates_a_missing_one() {
+        // Shape of a live /onchain/networks/solana/tokens/{mint}/pools item.
+        let body = r#"{"data":[{"id":"solana_58fz","type":"pool","attributes":{"address":"58fz","reserve_in_usd":"1156161.6","volume_usd":{"h24":"189243.6"}},"relationships":{"base_token":{"data":{"id":"solana_6AJc","type":"token"}},"dex":{"data":{"id":"raydium-clmm","type":"dex"}}}},{"id":"solana_x","type":"pool","attributes":{"address":"x","reserve_in_usd":"10"}}]}"#;
+        let pools: PoolEnvelope = serde_json::from_str(body).expect("pools decode");
+        assert_eq!(pools.data[0].dex_id(), Some("raydium-clmm"));
+        assert_eq!(pools.data[1].dex_id(), None);
+    }
 }
