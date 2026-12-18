@@ -369,9 +369,11 @@ pub async fn fetch_snapshots<T: CgTransport, C: ResponseCache>(
             .await
         {
             Ok(envelope) => {
+                // Only SOL and dollar pairs are exit depth; the keeper writes this to the registry.
                 let pools: Vec<PoolRow> = envelope
                     .data
                     .into_iter()
+                    .filter(|pool| crate::calibration::is_exit(&token.mint, pool))
                     .filter_map(|pool| {
                         let attributes = pool.attributes;
                         let reserve_usd = parse_usd(attributes.reserve_in_usd.as_deref())
@@ -613,7 +615,8 @@ mod tests {
     const POOLS: &str = r#"{"data":[
         {"id":"solana_58fz","type":"pool","attributes":{"address":"58fzJMbX","name":"A / SOL","reserve_in_usd":"1156161.6122","volume_usd":{"m5":"1","h24":"250000.5"},"base_token_price_usd":"0.0067"},"relationships":{}},
         {"id":"solana_73sW","type":"pool","attributes":{"address":"73sWxVfZ","name":"A / SOL","reserve_in_usd":"11005.7455","volume_usd":{"h24":null}},"relationships":{}},
-        {"id":"solana_dead","type":"pool","attributes":{"address":"deadpool","name":"A / X","reserve_in_usd":"0","volume_usd":{"h24":"1"}},"relationships":{}}
+        {"id":"solana_dead","type":"pool","attributes":{"address":"deadpool","name":"A / X","reserve_in_usd":"0","volume_usd":{"h24":"1"}},"relationships":{}},
+        {"id":"solana_aped","type":"pool","attributes":{"address":"apedcurve","name":"APED / A","reserve_in_usd":"90000","volume_usd":{"h24":"5"}},"relationships":{"base_token":{"data":{"id":"solana_APED","type":"token"}},"quote_token":{"data":{"id":"solana_6AJcP7wuLwmRYLBNbi825wgguaPsWzPBEHcHndpRpump","type":"token"}}}}
     ]}"#;
 
     fn client(http: FakeHttp) -> BudgetedClient<FakeHttp, MemoryCache> {
