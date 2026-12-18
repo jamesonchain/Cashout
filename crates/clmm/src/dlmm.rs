@@ -353,6 +353,59 @@ mod tests {
         assert!((crate::math::sqrt_price_from_x64(bin.price_x64) / computed - 1.0).abs() < 1e-9);
     }
 
+    fn one_bin_pool(collect_fee_mode: u8, last_update_timestamp: i64) -> DlmmPool {
+        let pair = LbPair {
+            base_factor: 10_000,
+            filter_period: 30,
+            decay_period: 600,
+            reduction_factor: 5_000,
+            variable_fee_control: 120_000,
+            max_volatility_accumulator: 300_000,
+            base_fee_power_factor: 0,
+            collect_fee_mode,
+            volatility_accumulator: 40_000,
+            volatility_reference: 0,
+            index_reference: 7,
+            last_update_timestamp,
+            active_id: 0,
+            bin_step: 4,
+            token_x_mint: [0; 32],
+            token_y_mint: [0; 32],
+        };
+        let bin = Bin {
+            amount_x: 0,
+            amount_y: 1_000_000_000,
+            price_x64: 1 << 64,
+        };
+        DlmmPool::new(pair, &[(0, Some(vec![(0, bin)]))])
+    }
+
+    #[test]
+    fn fee_on_y_comes_out_of_the_output_when_selling_x() {
+        let now = 10_000;
+        // Out of the decay window, so the reference resets and the variable fee starts at zero:
+        // only the base fee of 10_000 * 4 * 10 / 1e9 = 0.04 percent applies.
+        let on_input = one_bin_pool(0, now - 1_000).sell(1_000_000.0, true, now);
+        let on_output = one_bin_pool(1, now - 1_000).sell(1_000_000.0, true, now);
+        assert!((on_input.amount_out - 1_000_000.0 * (1.0 - 0.0004)).abs() < 1e-6);
+        assert!((on_output.amount_out - 1_000_000.0 * (1.0 - 0.0004)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_recent_swap_keeps_part_of_the_variable_fee() {
+        let now = 10_000;
+        // Inside the decay window: reference = 40_000 * 0.5 = 20_000 and the index reference
+        // moves to the active bin, so the fee is base + ceil(120_000 * (20_000 * 4)^2 / 1e11).
+        let pool = one_bin_pool(0, now - 100);
+        let variable = (120_000.0_f64 * (20_000.0_f64 * 4.0).powi(2) / 1e11).ceil();
+        let rate = (400_000.0 + variable) / 1e9;
+        let result = pool.sell(1_000_000.0, true, now);
+        assert!((result.amount_out - 1_000_000.0 * (1.0 - rate)).abs() < 1e-6);
+        // A high frequency follow up inside the filter period keeps the old index reference.
+        let fast = one_bin_pool(0, now - 10).sell(1_000_000.0, true, now);
+        assert!(fast.amount_out < result.amount_out);
+    }
+
     #[test]
     fn simulated_sells_match_the_recorded_direct_jupiter_quotes() {
         let (json, pool) = recorded();
