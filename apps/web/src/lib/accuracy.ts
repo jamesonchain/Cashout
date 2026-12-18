@@ -60,9 +60,11 @@ export function timeAgo(from: number, now: number): string {
   return `${parts.join(" ")} ago`;
 }
 
-const SIZE_ORDER = ["$100", "$1,000", "$10,000"];
+/** The dollar amount in a size bucket label such as "$25,000", or Infinity for other labels. */
+function bucketDollars(label: string): number {
+  const value = Number(label.replace(/[$,]/g, ""));
+  return label.startsWith("$") && Number.isFinite(value) ? value : Infinity;
+}
 export function sizeOrder(left: string, right: string): number {
-  const a = SIZE_ORDER.indexOf(left);
-  const b = SIZE_ORDER.indexOf(right);
-  return (a === -1 ? 99 : a) - (b === -1 ? 99 : b) || left.localeCompare(right);
+  return bucketDollars(left) - bucketDollars(right) || left.localeCompare(right);
 }
