@@ -25,6 +25,15 @@ pub fn max_tokens(raw: Option<&str>) -> usize {
         .unwrap_or(DEFAULT_MAX_TOKENS)
 }
 
+/// A quote taken longer than this after the pool snapshot is not comparable.
+pub const MAX_SNAPSHOT_AGE_SECONDS: f64 = 15.0;
+pub const STALE_REASON: &str = "snapshot_quote_gap_above_15_seconds";
+
+/// None when the sample is accepted, otherwise the rejection reason.
+pub fn rejection(snapshot_age_seconds: f64) -> Option<&'static str> {
+    (snapshot_age_seconds > MAX_SNAPSHOT_AGE_SECONDS).then_some(STALE_REASON)
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -66,5 +75,12 @@ mod tests {
         assert_eq!(max_tokens(None), 40);
         assert_eq!(max_tokens(Some("0")), 40);
         assert_eq!(max_tokens(Some("75")), 75);
+    }
+
+    #[test]
+    fn quotes_older_than_fifteen_seconds_are_rejected() {
+        assert_eq!(rejection(2.5), None);
+        assert_eq!(rejection(15.0), None);
+        assert_eq!(rejection(15.1), Some(STALE_REASON));
     }
 }
