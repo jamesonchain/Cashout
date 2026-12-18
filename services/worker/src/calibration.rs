@@ -34,6 +34,16 @@ pub fn rejection(snapshot_age_seconds: f64) -> Option<&'static str> {
     (snapshot_age_seconds > MAX_SNAPSHOT_AGE_SECONDS).then_some(STALE_REASON)
 }
 
+/// The raw token amount worth `size_usd` at `price_usd`. None when it rounds to zero or does not
+/// fit in a u64, which happens at $100,000 for very low priced tokens with nine decimals.
+pub fn raw_amount(size_usd: f64, price_usd: f64, decimals: u8) -> Option<u64> {
+    if !(price_usd > 0.0 && size_usd > 0.0) {
+        return None;
+    }
+    let raw = (size_usd / price_usd * 10_f64.powi(i32::from(decimals))).floor();
+    (raw >= 1.0 && raw < u64::MAX as f64).then_some(raw as u64)
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -82,5 +92,13 @@ mod tests {
         assert_eq!(rejection(2.5), None);
         assert_eq!(rejection(15.0), None);
         assert_eq!(rejection(15.1), Some(STALE_REASON));
+    }
+
+    #[test]
+    fn raw_amount_scales_by_decimals_and_refuses_overflow() {
+        assert_eq!(raw_amount(1_000.0, 2.0, 6), Some(500_000_000));
+        assert_eq!(raw_amount(100_000.0, 0.000_000_01, 9), None);
+        assert_eq!(raw_amount(100.0, 0.0, 6), None);
+        assert_eq!(raw_amount(0.000_001, 1_000.0, 0), None);
     }
 }
