@@ -99,10 +99,12 @@ pub struct PoolResource {
     #[serde(default)]
     pub relationships: Option<PoolRelationships>,
 }
-/// JSON:API relationships on a pool. Only the DEX is read here.
+/// JSON:API relationships on a pool: the DEX and the two tokens.
 #[derive(Debug, Deserialize)]
 pub struct PoolRelationships {
     pub dex: Option<RelationshipLink>,
+    pub base_token: Option<RelationshipLink>,
+    pub quote_token: Option<RelationshipLink>,
 }
 #[derive(Debug, Deserialize)]
 pub struct RelationshipLink {
@@ -123,6 +125,18 @@ impl PoolResource {
             .as_ref()
             .map(|data| data.id.as_str())
     }
+    /// The base token's mint, from an id that reads `{network}_{mint}`.
+    pub fn base_mint(&self) -> Option<&str> {
+        mint_of(self.relationships.as_ref()?.base_token.as_ref()?)
+    }
+    /// The quote token's mint, from an id that reads `{network}_{mint}`.
+    pub fn quote_mint(&self) -> Option<&str> {
+        mint_of(self.relationships.as_ref()?.quote_token.as_ref()?)
+    }
+}
+
+fn mint_of(link: &RelationshipLink) -> Option<&str> {
+    link.data.as_ref()?.id.split_once('_').map(|(_, mint)| mint)
 }
 #[derive(Debug, Deserialize)]
 pub struct PoolAttrs {
@@ -186,6 +200,8 @@ mod tests {
         let body = r#"{"data":[{"id":"solana_58fz","type":"pool","attributes":{"address":"58fz","reserve_in_usd":"1156161.6","volume_usd":{"h24":"189243.6"}},"relationships":{"base_token":{"data":{"id":"solana_6AJc","type":"token"}},"dex":{"data":{"id":"raydium-clmm","type":"dex"}}}},{"id":"solana_x","type":"pool","attributes":{"address":"x","reserve_in_usd":"10"}}]}"#;
         let pools: PoolEnvelope = serde_json::from_str(body).expect("pools decode");
         assert_eq!(pools.data[0].dex_id(), Some("raydium-clmm"));
+        assert_eq!(pools.data[0].base_mint(), Some("6AJc"));
+        assert_eq!(pools.data[0].quote_mint(), None);
         assert_eq!(pools.data[1].dex_id(), None);
     }
 
