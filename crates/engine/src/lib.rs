@@ -3,6 +3,8 @@
 //! The engine never claims to be a quote. It estimates a sell path from the
 //! latest indexed pool snapshots and exposes every deduction separately.
 
+pub mod pairs;
+
 const ROUTING_SLICES: usize = 200;
 const CLEAN_RATE: f64 = 0.98;
 const STUCK_RATE: f64 = 0.10;
