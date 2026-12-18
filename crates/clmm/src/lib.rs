@@ -4,3 +4,5 @@
 //! sell simulations walk the real ticks or bins instead of assuming a constant product curve.
 
 pub mod bytes;
+
+pub mod math;
