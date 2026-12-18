@@ -372,13 +372,16 @@ pub async fn last_sampled(
 /// Pools that pay out SOL, USDC or USDT when the token is sold. Pools without pairing data are
 /// kept, since nothing says they are not an exit.
 pub fn exit_pools<'a>(mint: &str, pools: &'a [PoolResource]) -> Vec<&'a PoolResource> {
-    pools
-        .iter()
-        .filter(|pool| match (pool.base_mint(), pool.quote_mint()) {
-            (Some(base), Some(quote)) => cashout_engine::pairs::is_exit_pool(mint, base, quote),
-            _ => true,
-        })
-        .collect()
+    pools.iter().filter(|pool| is_exit(mint, pool)).collect()
+}
+
+/// True when selling `mint` into the pool pays out SOL, USDC or USDT, or the pool has no
+/// pairing data.
+pub fn is_exit(mint: &str, pool: &PoolResource) -> bool {
+    match (pool.base_mint(), pool.quote_mint()) {
+        (Some(base), Some(quote)) => cashout_engine::pairs::is_exit_pool(mint, base, quote),
+        _ => true,
+    }
 }
 
 /// Engine pool snapshots from CoinGecko pools: reserve and 24 hour volume, with the engine's
