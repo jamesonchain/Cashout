@@ -200,6 +200,28 @@ pub struct Sample {
     pub main_pool: Option<MainPool>,
     pub snapshot_age_seconds: f64,
     pub rejection: Option<&'static str>,
+    /// The model that made `predicted_exit_usd`.
+    pub model_version: &'static str,
+    /// The previous model's estimate for the same snapshot, and its error against the quote.
+    pub baseline_exit_usd: Option<f64>,
+    pub baseline_error_bps: Option<f64>,
+}
+
+/// The model in use. v1 counted every listed pool as depth; v2 counts only SOL and dollar pairs.
+pub const MODEL_VERSION: &str = "v2-exit-pairs";
+const BASELINE_MODEL_VERSION: &str = "v1";
+
+impl Sample {
+    /// Marks the sample as made by the current model and attaches the previous model's estimate.
+    pub fn with_baseline(mut self, baseline_exit_usd: f64) -> Self {
+        self.model_version = MODEL_VERSION;
+        self.baseline_error_bps =
+            (self.rejection.is_none() && self.quoted_exit_usd > 0.0).then(|| {
+                (baseline_exit_usd - self.quoted_exit_usd).abs() / self.quoted_exit_usd * 10_000.0
+            });
+        self.baseline_exit_usd = Some(baseline_exit_usd);
+        self
+    }
 }
 
 /// Builds a sample, rejecting it when the quote came too long after the snapshot.
@@ -228,6 +250,9 @@ pub fn build_sample(
         main_pool,
         snapshot_age_seconds,
         rejection,
+        model_version: BASELINE_MODEL_VERSION,
+        baseline_exit_usd: None,
+        baseline_error_bps: None,
     }
 }
 
@@ -690,6 +715,21 @@ mod tests {
         assert_eq!(snapshots[0].volume_24h_usd, 250.0);
         assert_eq!(snapshots[1].volume_24h_usd, 0.0);
         assert_eq!(snapshots[1].fee_bps, 30.0);
+    }
+
+    #[test]
+    fn baseline_is_scored_against_the_same_quote() {
+        let sample = build_sample("m", 1_000.0, 990.0, 1_000.0, "Whirlpool", None, 3.0);
+        assert_eq!(sample.model_version, "v1");
+        assert_eq!(sample.baseline_exit_usd, None);
+        let compared = sample.with_baseline(1_050.0);
+        assert_eq!(compared.model_version, MODEL_VERSION);
+        assert_eq!(compared.baseline_exit_usd, Some(1_050.0));
+        assert!((compared.baseline_error_bps.expect("scored") - 500.0).abs() < 1e-9);
+        assert!((compared.error_bps - 100.0).abs() < 1e-9);
+        let stale = build_sample("m", 1_000.0, 990.0, 1_000.0, "Whirlpool", None, 30.0)
+            .with_baseline(1_050.0);
+        assert_eq!(stale.baseline_error_bps, None);
     }
 
     #[test]
