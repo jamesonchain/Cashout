@@ -216,6 +216,28 @@ pub async fn last_sampled(
     Ok(rows.into_iter().collect())
 }
 
+/// Engine pool snapshots from CoinGecko pools: reserve and 24 hour volume, with the engine's
+/// current fixed 30 bps fee and a depth factor of one. Pools without a reserve are dropped.
+pub fn engine_pools(pools: &[PoolResource]) -> Vec<cashout_engine::PoolSnapshot> {
+    pools
+        .iter()
+        .filter_map(|pool| {
+            Some(cashout_engine::PoolSnapshot {
+                reserve_usd: parse_usd(pool.attributes.reserve_in_usd.as_deref())?,
+                fee_bps: 30.0,
+                effective_depth_factor: 1.0,
+                volume_24h_usd: parse_usd(
+                    pool.attributes
+                        .volume_usd
+                        .as_ref()
+                        .and_then(|volume| volume.h24.as_deref()),
+                )
+                .unwrap_or(0.0),
+            })
+        })
+        .collect()
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -339,6 +361,22 @@ mod tests {
             sampling_order(&tracked, &last, 10),
             vec!["c", "b", "d", "a"]
         );
+    }
+
+    #[test]
+    fn engine_pools_keep_reserve_and_volume_and_drop_blanks() {
+        let body = r#"{"data":[
+            {"attributes":{"address":"a","reserve_in_usd":"1000.5","volume_usd":{"h24":"250"}}},
+            {"attributes":{"address":"b","reserve_in_usd":"20"}},
+            {"attributes":{"address":"c","reserve_in_usd":null}}
+        ]}"#;
+        let pools: PoolEnvelope = serde_json::from_str(body).expect("decode");
+        let snapshots = engine_pools(&pools.data);
+        assert_eq!(snapshots.len(), 2);
+        assert_eq!(snapshots[0].reserve_usd, 1000.5);
+        assert_eq!(snapshots[0].volume_24h_usd, 250.0);
+        assert_eq!(snapshots[1].volume_24h_usd, 0.0);
+        assert_eq!(snapshots[1].fee_bps, 30.0);
     }
 
     #[test]
