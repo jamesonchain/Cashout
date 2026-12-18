@@ -15,6 +15,16 @@ pub fn interval_seconds(raw: Option<&str>) -> u64 {
         .max(MIN_INTERVAL_SECONDS)
 }
 
+/// Default tokens sampled per run. Each costs two CoinGecko calls and five Jupiter quotes.
+pub const DEFAULT_MAX_TOKENS: usize = 40;
+
+/// Tokens per run from `CALIBRATION_MAX_TOKENS`, at least one.
+pub fn max_tokens(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .unwrap_or(DEFAULT_MAX_TOKENS)
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
@@ -49,5 +59,12 @@ mod tests {
         assert_eq!(interval_seconds(Some("abc")), 1_800);
         assert_eq!(interval_seconds(Some(" 3600 ")), 3_600);
         assert_eq!(interval_seconds(Some("10")), 300);
+    }
+
+    #[test]
+    fn max_tokens_defaults_to_forty_and_rejects_zero() {
+        assert_eq!(max_tokens(None), 40);
+        assert_eq!(max_tokens(Some("0")), 40);
+        assert_eq!(max_tokens(Some("75")), 75);
     }
 }
