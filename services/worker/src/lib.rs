@@ -41,6 +41,19 @@ pub struct SwapInfo {
     pub amm_key: String,
 }
 
+/// Retries for one Jupiter quote after a 429 or a 5xx.
+pub const JUPITER_MAX_RETRIES: u64 = 4;
+const JUPITER_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Wait before retry `attempt` (from zero): Retry-After when Jupiter sends it, otherwise one
+/// second doubled each time, never above 30 seconds.
+pub fn jupiter_backoff(attempt: u64, retry_after_seconds: Option<u64>) -> Duration {
+    retry_after_seconds
+        .map(Duration::from_secs)
+        .unwrap_or_else(|| Duration::from_secs(1u64 << attempt.min(5)))
+        .min(JUPITER_MAX_BACKOFF)
+}
+
 #[derive(Clone)]
 pub struct JupiterClient {
     client: Client,
@@ -189,6 +202,14 @@ mod tests {
         assert!(summary.p90_abs_error_bps >= summary.median_abs_error_bps);
         assert!((summary.median_abs_error_bps - 500.0).abs() < 1e-6);
         assert!((summary.p90_abs_error_bps - 900.0).abs() < 1e-6);
+    }
+    #[test]
+    fn jupiter_backoff_doubles_honours_retry_after_and_caps() {
+        assert_eq!(jupiter_backoff(0, None), Duration::from_secs(1));
+        assert_eq!(jupiter_backoff(2, None), Duration::from_secs(4));
+        assert_eq!(jupiter_backoff(9, None), Duration::from_secs(30));
+        assert_eq!(jupiter_backoff(0, Some(7)), Duration::from_secs(7));
+        assert_eq!(jupiter_backoff(0, Some(600)), Duration::from_secs(30));
     }
     #[test]
     fn multiplier_is_guarded() {
