@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import type { AccuracyData } from "@/app/components/api";
+import type { AccuracyData, BreakdownData, ModelComparison } from "@/app/components/api";
 import { EmptyState } from "@/app/components/shared";
 import { usePrefetchRoutes } from "@/app/components/use-prefetch-routes";
 import { binByTime, groupRuns, parseTime, sizeOrder, timeAgo } from "@/lib/accuracy";
@@ -42,7 +42,35 @@ function utcDay(time: number): string {
   return new Date(time).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
-export function AccuracyView({ data }: { data: AccuracyData }) {
+type Steps = { exitPairs: ModelComparison | null; onchain: ModelComparison | null };
+
+function ErrorTable({ title, groups, order }: { title: string; groups: Record<string, { count: number; median_abs_error_bps: number; p90_abs_error_bps: number }>; order?: (left: string, right: string) => number }) {
+  const rows = Object.entries(groups).sort(order ? ([a], [b]) => order(a, b) : ([, a], [, b]) => b.count - a.count);
+  return (
+    <table className="error-table">
+      <caption>{title}</caption>
+      <thead><tr><th scope="col">Group</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">p90</th></tr></thead>
+      <tbody>{rows.map(([label, metric]) => <tr key={label}><th scope="row">{label}</th><td className="num">{metric.count.toLocaleString("en-US")}</td><td className="num">{Math.round(metric.median_abs_error_bps)} bps</td><td className="num">{Math.round(metric.p90_abs_error_bps)} bps</td></tr>)}</tbody>
+    </table>
+  );
+}
+
+function StepTable({ title, step }: { title: string; step: ModelComparison }) {
+  const sizes = Object.entries(step.by_size_bucket).sort(([a], [b]) => sizeOrder(a, b));
+  const cell = (value: number) => `${Math.round(value)} bps`;
+  return (
+    <table className="error-table">
+      <caption>{title}</caption>
+      <thead><tr><th scope="col">Size</th><th scope="col">Samples</th><th scope="col">Median before</th><th scope="col">Median now</th><th scope="col">p90 before</th><th scope="col">p90 now</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">All sizes</th><td className="num">{step.samples.toLocaleString("en-US")}</td><td className="num">{cell(step.baseline.median_abs_error_bps)}</td><td className="num">{cell(step.current.median_abs_error_bps)}</td><td className="num">{cell(step.baseline.p90_abs_error_bps)}</td><td className="num">{cell(step.current.p90_abs_error_bps)}</td></tr>
+        {sizes.map(([size, pair]) => <tr key={size}><th scope="row">{size}</th><td className="num">{pair.current.count.toLocaleString("en-US")}</td><td className="num">{cell(pair.baseline.median_abs_error_bps)}</td><td className="num">{cell(pair.current.median_abs_error_bps)}</td><td className="num">{cell(pair.baseline.p90_abs_error_bps)}</td><td className="num">{cell(pair.current.p90_abs_error_bps)}</td></tr>)}
+      </tbody>
+    </table>
+  );
+}
+
+export function AccuracyView({ data, current = null, steps = { exitPairs: null, onchain: null } }: { data: AccuracyData; current?: BreakdownData | null; steps?: Steps }) {
   const runs = useMemo(() => groupRuns(data.samples_detail), [data.samples_detail]);
   const bins = useMemo(() => binByTime(data.samples_detail, 5), [data.samples_detail]);
   const days = useMemo(() => new Set(data.samples_detail.map((sample) => utcDay(parseTime(sample.quote_at)))).size, [data.samples_detail]);
@@ -100,6 +128,27 @@ export function AccuracyView({ data }: { data: AccuracyData }) {
           <BarChart rows={dexRows} />
         </section>
       </div>
+
+      {current && current.samples ? (
+        <section className="chart-card" aria-labelledby="now-title">
+          <div className="chart-head"><h2 id="now-title">The current model, median and p90</h2><span>{current.samples.toLocaleString("en-US")} samples since the last model change</span></div>
+          <div className="table-pair">
+            <ErrorTable title="By sale size" groups={current.by_size_bucket} order={sizeOrder} />
+            <ErrorTable title="By main pool" groups={current.by_dex} />
+          </div>
+        </section>
+      ) : null}
+
+      {steps.exitPairs || steps.onchain ? (
+        <section className="chart-card" aria-labelledby="changed-title">
+          <div className="chart-head"><h2 id="changed-title">What changed</h2><span>Each change scored against the old model on the same quotes</span></div>
+          <p className="chart-readout">First, the engine stopped counting pools that pair a token with another small token, such as new launches quoted in it. Selling into those buys that other token, not dollars. Second, Orca, Raydium CLMM and Meteora DLMM pools are now read from their live ticks and bins, and the sale is simulated across them instead of assuming an even spread of liquidity.</p>
+          <div className="table-pair">
+            {steps.exitPairs ? <StepTable title="Only SOL and dollar pools count" step={steps.exitPairs} /> : null}
+            {steps.onchain ? <StepTable title="Concentrated pools read onchain" step={steps.onchain} /> : null}
+          </div>
+        </section>
+      ) : null}
 
       <section className="chart-card" aria-labelledby="time-title">
         <div className="chart-head"><h2 id="time-title">Error over time</h2><span>Five minute windows. Dot is the median, ring is p90.</span></div>
