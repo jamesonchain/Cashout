@@ -410,6 +410,39 @@ pub async fn run_once<T: CgTransport, C: ResponseCache>(
     Ok(stats)
 }
 
+/// Runs calibration every `CALIBRATION_INTERVAL_SECONDS` until the process exits. A failed run
+/// is logged and the next one still starts on schedule. Never logs a key or URL.
+pub async fn run_forever() -> Result<(), String> {
+    let jupiter_key = std::env::var("JUPITER_API_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| "JUPITER_API_KEY is not set".to_owned())?;
+    let database_url =
+        std::env::var("DATABASE_URL").map_err(|_| "DATABASE_URL is not set".to_owned())?;
+    let db = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(2)
+        .connect(&database_url)
+        .await
+        .map_err(|_| "calibration could not connect to the database".to_owned())?;
+    let cg = crate::ingest::client_from_env().await?;
+    let jupiter = JupiterClient::new(jupiter_key);
+    let interval = interval_seconds(
+        std::env::var("CALIBRATION_INTERVAL_SECONDS")
+            .ok()
+            .as_deref(),
+    );
+    let tokens = max_tokens(std::env::var("CALIBRATION_MAX_TOKENS").ok().as_deref());
+    println!("calibration: every {interval}s, up to {tokens} tokens per run");
+    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        if let Err(error) = run_once(&db, &cg, &jupiter, tokens).await {
+            eprintln!("calibration: run failed: {error}");
+        }
+    }
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {

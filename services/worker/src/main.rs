@@ -15,8 +15,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
     let app_name = env::var("APP_NAME").unwrap_or_else(|_| "Cashout".to_owned());
-    let interval = env::var("CALIBRATION_INTERVAL_SECONDS").unwrap_or_else(|_| "86400".to_owned());
-    println!("{app_name} calibration worker configured for {interval}s intervals");
+    println!("{app_name} worker starting");
+    if env::var("CALIBRATION_ENABLED").as_deref() == Ok("true") {
+        tokio::spawn(async {
+            if let Err(error) = cashout_worker::calibration::run_forever().await {
+                eprintln!("calibration: not running: {error}");
+            }
+        });
+    } else {
+        println!(
+            "calibration disabled; set CALIBRATION_ENABLED=true to sample Jupiter quotes on a schedule"
+        );
+    }
     let keeper_enabled = env::var("KEEPER_ENABLED").as_deref() == Ok("true");
     let heartbeat = Arc::new(Heartbeat::default());
     if let Some(port) = env::var("WORKER_HEALTH_PORT")
