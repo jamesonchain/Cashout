@@ -115,6 +115,36 @@ pub fn build_sample(
     }
 }
 
+/// Stores one sample. `snapshot_at` and `quote_at` are Unix seconds.
+pub async fn persist(
+    db: &sqlx::PgPool,
+    sample: &Sample,
+    snapshot_at: i64,
+    quote_at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO accuracy_samples (mint, size_usd, predicted_exit_usd, quoted_exit_usd, error_bps, snapshot_at, quote_at, size_bucket, dex, snapshot_age_seconds, accepted, rejection_reason, main_pool_address, main_pool_dex) \
+         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9, $10, $11, $12, $13, $14)",
+    )
+    .bind(&sample.mint)
+    .bind(sample.size_usd)
+    .bind(sample.predicted_exit_usd)
+    .bind(sample.quoted_exit_usd)
+    .bind(sample.error_bps.round() as i32)
+    .bind(snapshot_at)
+    .bind(quote_at)
+    .bind(size_bucket(sample.size_usd))
+    .bind(&sample.route_dex)
+    .bind(sample.snapshot_age_seconds)
+    .bind(sample.rejection.is_none())
+    .bind(sample.rejection)
+    .bind(sample.main_pool.as_ref().map(|pool| pool.address.as_str()))
+    .bind(sample.main_pool.as_ref().map(|pool| pool.dex.as_str()))
+    .execute(db)
+    .await
+    .map(|_| ())
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
