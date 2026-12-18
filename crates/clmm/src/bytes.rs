@@ -47,6 +47,9 @@ pub fn u32_at(data: &[u8], offset: usize) -> Result<u32, DecodeError> {
 pub fn i32_at(data: &[u8], offset: usize) -> Result<i32, DecodeError> {
     take(data, offset).map(i32::from_le_bytes)
 }
+pub fn i64_at(data: &[u8], offset: usize) -> Result<i64, DecodeError> {
+    take(data, offset).map(i64::from_le_bytes)
+}
 pub fn u64_at(data: &[u8], offset: usize) -> Result<u64, DecodeError> {
     take(data, offset).map(u64::from_le_bytes)
 }
