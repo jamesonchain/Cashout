@@ -204,6 +204,18 @@ pub fn sampling_order(
     queue.into_iter().take(max_tokens).cloned().collect()
 }
 
+/// Unix seconds of each mint's latest calibration quote.
+pub async fn last_sampled(
+    db: &sqlx::PgPool,
+) -> Result<std::collections::HashMap<String, i64>, sqlx::Error> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT mint, EXTRACT(EPOCH FROM MAX(quote_at))::bigint FROM accuracy_samples GROUP BY mint",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
 /// The scoreboard label for a sample size.
 pub fn size_bucket(size_usd: f64) -> &'static str {
     match size_usd.round() as u64 {
