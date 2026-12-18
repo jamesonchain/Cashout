@@ -437,3 +437,34 @@ Changes:
 Limits:
 - A row clicked within about 4 seconds of opening the registry may still wait 300 to 400 ms for its prefetch.
 - A first visit to a token by anyone still pays the API time, about 1.6 to 2.6 s for the curve.
+
+## Phase 2, Sub step A: more samples, 2026-12-18
+
+Done:
+- Calibration runs inside the worker every `CALIBRATION_INTERVAL_SECONDS` when `CALIBRATION_ENABLED=true`. The default interval is 1800 seconds and the minimum is 300.
+- It samples up to `CALIBRATION_MAX_TOKENS` tracked mints per run (default 40). It rotates through the set, never-sampled first and then oldest first, and skips stablecoins.
+- Each token gets a fresh CoinGecko snapshot that bypasses the 15 minute cache, then Jupiter quotes at 100, 1,000, 5,000, 25,000 and 100,000 dollars.
+- Every sample stores the main pool, the deepest by USD reserve, with its address and CoinGecko DEX id (migration 0005).
+- Backoff:
+  - Jupiter: 429 and 5xx back off with Retry-After or doubling from one second, capped at 30 s.
+  - CoinGecko: keeps the existing budgeted client's backoff.
+- Each run logs one `calibration:` line with the tokens, the samples and the CoinGecko and Jupiter calls used.
+
+First scheduled-code pass, run by hand with 60 tokens allowed:
+- 51 tracked tokens tried, 50 sampled.
+- 237 accepted samples and 0 rejected.
+- 102 CoinGecko calls and 256 Jupiter calls, with 1 Jupiter 429 recovered by backoff. The pass took 324 s.
+
+Scoreboard after the pass (all accepted samples, both passes):
+
+| Bucket | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| All | 509 | 89 | 1,522 |
+| $100 | 139 | 38 | 158 |
+| $1,000 | 138 | 67 | 410 |
+| $5,000 | 53 | 280 | 1,769 |
+| $10,000 (old passes only) | 86 | 150 | 2,003 |
+| $25,000 | 50 | 271 | 5,500 |
+| $100,000 | 43 | 659 | 10,516 |
+
+The median rose from 63 to 89 bps because the new large sizes are much harder for the constant product model. The tracked set is 51 mints, so reaching 2,000 samples takes about seven more passes. On Railway at the default settings that is under four hours.
