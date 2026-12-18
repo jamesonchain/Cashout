@@ -293,6 +293,27 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_fee_follows_the_quadratic_formula() {
+        let (json, _) = recorded();
+        let mut data = fixture::account(&json, "/pool_data");
+        // dynamic_fee_control = 50_000 (0.5), volatility_accumulator = 20_000, tick spacing as recorded.
+        data[1096 + 6..1096 + 10].copy_from_slice(&50_000_u32.to_le_bytes());
+        data[1096 + 22..1096 + 26].copy_from_slice(&20_000_u32.to_le_bytes());
+        let pool = PoolState::decode(&data).expect("pool");
+        let crossed = 20_000.0 * f64::from(pool.tick_spacing);
+        let expected =
+            (50_000.0 * crossed * crossed / (100_000.0 * 10_000.0 * 10_000.0)).ceil() as u32;
+        assert_eq!(pool.dynamic_fee_rate, Some(expected.min(1_000_000)));
+        let simulated = pool.concentrated(400, &[]);
+        assert!(
+            (simulated.fee_rate
+                - f64::from(400 + expected.min(1_000_000)).min(1_000_000.0) / 1_000_000.0)
+                .abs()
+                < 1e-12
+        );
+    }
+
+    #[test]
     fn refuses_other_accounts() {
         assert_eq!(
             PoolState::decode(&[0_u8; 1544]),
