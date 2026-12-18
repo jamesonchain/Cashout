@@ -9,12 +9,33 @@ const ROUTING_SLICES: usize = 200;
 const CLEAN_RATE: f64 = 0.98;
 const STUCK_RATE: f64 = 0.10;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct PoolSnapshot {
     pub reserve_usd: f64,
     pub fee_bps: f64,
     pub effective_depth_factor: f64,
     pub volume_24h_usd: f64,
+    /// A sell simulated on the pool's real ticks or bins: (dollars sold at spot, dollars received
+    /// after the pool fee), rising from (0, 0). When present it replaces the constant product
+    /// curve; past the last point the pool pays nothing more.
+    pub exit_curve: Option<std::sync::Arc<Vec<(f64, f64)>>>,
+}
+
+/// Linear interpolation on an exit curve, flat past its last point.
+fn curve_output(curve: &[(f64, f64)], amount: f64) -> f64 {
+    let mut previous = (0.0, 0.0);
+    for &(input, output) in curve {
+        if amount <= input {
+            let span = input - previous.0;
+            return if span > 0.0 {
+                previous.1 + (output - previous.1) * (amount - previous.0) / span
+            } else {
+                output
+            };
+        }
+        previous = (input, output);
+    }
+    previous.1
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -89,6 +110,15 @@ fn pool_depth(pool: &PoolSnapshot) -> f64 {
 }
 
 fn pool_output(pool: &PoolSnapshot, amount: f64, _spot: f64, with_fee: bool) -> f64 {
+    if let Some(curve) = &pool.exit_curve {
+        if amount <= 0.0 {
+            return 0.0;
+        }
+        let net = curve_output(curve, amount);
+        // The curve is after fees; the fee free figure separates the fee from the impact.
+        let fee = (pool.fee_bps / 10_000.0).clamp(0.0, 0.99);
+        return if with_fee { net } else { net / (1.0 - fee) };
+    }
     let depth = pool_depth(pool);
     if depth <= 0.0 || amount <= 0.0 {
         return 0.0;
@@ -325,6 +355,7 @@ mod tests {
                 fee_bps: 30.0,
                 effective_depth_factor: 1.0,
                 volume_24h_usd: 50_000.0,
+                exit_curve: None,
             }],
             flags: RiskFlags::default(),
         }
@@ -338,6 +369,36 @@ mod tests {
             prop_assert!(result.deductions.stuck_usd >= 0.0 && result.deductions.fees_usd >= 0.0 && result.deductions.price_impact_usd >= 0.0);
             prop_assert!((result.deductions.total() - (result.paper_usd - result.exit_usd)).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn an_exit_curve_that_copies_constant_product_changes_nothing() {
+        let plain = input(20_000.0);
+        let mut curved = plain.clone();
+        // Sample the same constant product formula the engine uses: depth 50_000, fee 30 bps.
+        let points = (1..=400)
+            .map(|step| {
+                let amount = f64::from(step) * 250.0;
+                let net = amount * 0.997;
+                (amount, 50_000.0 * net / (50_000.0 + net))
+            })
+            .collect();
+        curved.pools[0].exit_curve = Some(std::sync::Arc::new(points));
+        let a = estimate(&plain).exit_usd;
+        let b = estimate(&curved).exit_usd;
+        assert!((a / b - 1.0).abs() < 1e-4, "{a} against {b}");
+    }
+
+    #[test]
+    fn a_pool_that_runs_out_caps_the_exit() {
+        let mut capped = input(20_000.0);
+        // The simulated sell stops paying after 5_000 dollars.
+        capped.pools[0].exit_curve = Some(std::sync::Arc::new(vec![
+            (5_000.0, 4_900.0),
+            (100_000.0, 4_900.0),
+        ]));
+        let result = estimate(&capped);
+        assert!((result.exit_usd - 4_900.0).abs() < 1e-6);
     }
 
     #[test]

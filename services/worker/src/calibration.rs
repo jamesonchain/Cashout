@@ -403,6 +403,7 @@ pub fn engine_pools<'a>(
                         .and_then(|volume| volume.h24.as_deref()),
                 )
                 .unwrap_or(0.0),
+                exit_curve: None,
             })
         })
         .collect()
