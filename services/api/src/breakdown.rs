@@ -74,6 +74,57 @@ pub struct Row {
     pub error_bps: i32,
     /// (estimate - quote) / quote in basis points: positive when the engine promised too much.
     pub signed_error_bps: f64,
+    /// The previous model's error on the same quote, for samples that recorded it.
+    pub baseline_error_bps: Option<i32>,
+}
+
+/// The current model against the previous one, on samples scored by both.
+#[derive(Serialize)]
+pub struct Comparison {
+    pub samples: usize,
+    pub current: Metric,
+    pub baseline: Metric,
+    pub by_size_bucket: BTreeMap<String, ComparedMetric>,
+}
+
+#[derive(Serialize)]
+pub struct ComparedMetric {
+    pub current: Metric,
+    pub baseline: Metric,
+}
+
+/// Compares the two models where a sample holds both errors; None when none does.
+pub fn comparison(rows: &[Row]) -> Option<Comparison> {
+    let mut current = Vec::new();
+    let mut baseline = Vec::new();
+    let mut by_size: BTreeMap<String, (Vec<f64>, Vec<f64>)> = BTreeMap::new();
+    for row in rows {
+        let Some(old) = row.baseline_error_bps else {
+            continue;
+        };
+        current.push(f64::from(row.error_bps));
+        baseline.push(f64::from(old));
+        let bucket = by_size.entry(row.size_bucket.clone()).or_default();
+        bucket.0.push(f64::from(row.error_bps));
+        bucket.1.push(f64::from(old));
+    }
+    (!current.is_empty()).then(|| Comparison {
+        samples: current.len(),
+        current: metric(&current),
+        baseline: metric(&baseline),
+        by_size_bucket: by_size
+            .into_iter()
+            .map(|(size, (new, old))| {
+                (
+                    size,
+                    ComparedMetric {
+                        current: metric(&new),
+                        baseline: metric(&old),
+                    },
+                )
+            })
+            .collect(),
+    })
 }
 
 #[derive(Serialize)]
@@ -88,6 +139,8 @@ pub struct Breakdown {
     pub by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, Metric>>,
     /// Median signed error per pool type and size: the direction the engine is off.
     pub bias_by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, f64>>,
+    /// The current model against the previous one on the same quotes, once samples hold both.
+    pub model_comparison: Option<Comparison>,
 }
 
 fn summarize<K: Ord>(groups: BTreeMap<K, Vec<f64>>) -> BTreeMap<K, Metric> {
@@ -153,6 +206,7 @@ pub fn breakdown(rows: &[Row]) -> Breakdown {
                 (pool_type, medians)
             })
             .collect(),
+        model_comparison: comparison(rows),
     }
 }
 
@@ -203,7 +257,28 @@ mod tests {
             main_pool_dex: main.map(str::to_owned),
             error_bps: error,
             signed_error_bps: f64::from(-error),
+            baseline_error_bps: None,
         }
+    }
+
+    #[test]
+    fn comparison_scores_both_models_on_the_same_samples() {
+        assert!(comparison(&[row("$100", "Raydium", None, 10)]).is_none());
+        let mut rows = vec![
+            row("$100", "Raydium", None, 10),
+            row("$100,000", "Raydium", None, 200),
+            row("$100", "Raydium", None, 7),
+        ];
+        rows[0].baseline_error_bps = Some(15);
+        rows[1].baseline_error_bps = Some(900);
+        let result = comparison(&rows).expect("two compared samples");
+        assert_eq!(result.samples, 2);
+        assert_eq!(result.current.p90_abs_error_bps, 200.0);
+        assert_eq!(result.baseline.p90_abs_error_bps, 900.0);
+        assert_eq!(
+            result.by_size_bucket["$100"].baseline.median_abs_error_bps,
+            15.0
+        );
     }
 
     #[test]
