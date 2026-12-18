@@ -146,6 +146,9 @@ pub fn bin_array_address(pair: &solana_pubkey::Pubkey, index: i64) -> solana_pub
     .0
 }
 
+/// A fetched bin array: its index and bins, or None when the account does not exist.
+pub type FetchedBinArray = (i64, Option<Vec<(i32, Bin)>>);
+
 /// A pair with the bins from its fetched arrays.
 #[derive(Debug, Clone)]
 pub struct DlmmPool {
@@ -158,7 +161,7 @@ pub struct DlmmPool {
 impl DlmmPool {
     /// `arrays` are the fetched array indexes with their bins, or None when the account does not
     /// exist, which the program treats as holding no liquidity.
-    pub fn new(pair: LbPair, arrays: &[(i64, Option<Vec<(i32, Bin)>>)]) -> Self {
+    pub fn new(pair: LbPair, arrays: &[FetchedBinArray]) -> Self {
         let low = arrays.iter().map(|(index, _)| *index).min().unwrap_or(0) as i32 * BINS_PER_ARRAY;
         let high = (arrays.iter().map(|(index, _)| *index).max().unwrap_or(0) as i32 + 1)
             * BINS_PER_ARRAY
