@@ -5,12 +5,21 @@ edition.workspace = true
 license.workspace = true
 description = "Decodes concentrated liquidity pool accounts and simulates sells across ticks and bins."
 
+[features]
+default = []
+# Reads pool accounts over Solana JSON-RPC.
+rpc = ["dep:reqwest", "dep:serde_json", "dep:base64"]
+
 [dependencies]
 solana-pubkey = { version = "2.4", features = ["curve25519"] }
-
-[lints]
-workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
+serde_json = { version = "1", optional = true }
+base64 = { version = "0.22", optional = true }
 
 [dev-dependencies]
 base64 = "0.22"
 serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
+[lints]
+workspace = true

@@ -16,3 +16,5 @@ pub mod dlmm;
 mod fixture;
 pub mod model;
 pub mod raydium_clmm;
+#[cfg(feature = "rpc")]
+pub mod rpc;
