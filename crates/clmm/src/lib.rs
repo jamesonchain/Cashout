@@ -8,3 +8,7 @@ pub mod bytes;
 pub mod math;
 
 pub mod concentrated;
+pub mod whirlpool;
+
+#[cfg(test)]
+mod fixture;

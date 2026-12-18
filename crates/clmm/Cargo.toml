@@ -9,3 +9,7 @@ description = "Decodes concentrated liquidity pool accounts and simulates sells 
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+base64 = "0.22"
+serde_json = "1"
