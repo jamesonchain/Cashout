@@ -1,5 +1,31 @@
 //! The scheduled accuracy check: engine estimates against real Jupiter quotes.
 
+use crate::cg::{PoolResource, parse_usd};
+
+/// The pool holding the most liquidity: its address and CoinGecko DEX id.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MainPool {
+    pub address: String,
+    pub dex: String,
+}
+
+/// The pool with the largest USD reserve, or None when no pool reports one.
+pub fn main_pool(pools: &[PoolResource]) -> Option<MainPool> {
+    pools
+        .iter()
+        .filter_map(|pool| {
+            let reserve = parse_usd(pool.attributes.reserve_in_usd.as_deref())?;
+            let address = pool.attributes.address.clone()?;
+            Some((
+                reserve,
+                address,
+                pool.dex_id().unwrap_or("unknown").to_owned(),
+            ))
+        })
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, address, dex)| MainPool { address, dex })
+}
+
 /// Sale sizes sampled for every token, in US dollars.
 pub const SAMPLE_SIZES_USD: [f64; 5] = [100.0, 1_000.0, 5_000.0, 25_000.0, 100_000.0];
 
@@ -60,6 +86,25 @@ pub fn size_bucket(size_usd: f64) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cg::PoolEnvelope;
+
+    #[test]
+    fn main_pool_is_the_deepest_one() {
+        let body = r#"{"data":[
+            {"attributes":{"address":"small","reserve_in_usd":"900.5"},"relationships":{"dex":{"data":{"id":"pumpswap"}}}},
+            {"attributes":{"address":"deep","reserve_in_usd":"125000"},"relationships":{"dex":{"data":{"id":"orca"}}}},
+            {"attributes":{"address":"blank","reserve_in_usd":null}}
+        ]}"#;
+        let pools: PoolEnvelope = serde_json::from_str(body).expect("decode");
+        assert_eq!(
+            main_pool(&pools.data),
+            Some(MainPool {
+                address: "deep".to_owned(),
+                dex: "orca".to_owned()
+            })
+        );
+        assert_eq!(main_pool(&pools.data[2..]), None);
+    }
 
     #[test]
     fn every_sample_size_has_its_own_bucket() {
