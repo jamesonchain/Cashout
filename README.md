@@ -41,20 +41,18 @@ Stablecoins and SOL carry no haircut by rule. Unpriced tokens are listed, never 
 
 ## Accuracy, real numbers
 
-Every estimate is checked against a real Jupiter quote taken within 15 seconds of the snapshot it used. Calibration runs every 30 minutes at five sale sizes, from 100 to 100,000 USD. Each sample also stores the previous model's estimate, so every change is scored on the same quotes.
+Every estimate is checked against a real Jupiter quote taken within 15 seconds of the snapshot it used, at five sale sizes from 100 to 100,000 USD. Each sample also stores the previous model's estimate, so every change is scored on the same quotes.
 
-Current model (v4), which reads Orca, Raydium CLMM, Meteora DLMM and PumpSwap pools from their live accounts:
+Numbers from the production API (`/v1/accuracy` and `/v1/accuracy/breakdown?model=...`), taken 19 Dec 2026 at 21:50 UTC:
 
-* 129 samples: median error **30 bps**, p90 **580 bps**. The previous constant product model scored 95 and 792 bps on the same quotes.
-* By sale size: 100 USD median 15 bps; 1,000 USD 23 bps; 5,000 USD 41 bps; 25,000 USD 45 bps; 100,000 USD 76 bps.
+| Model | What it adds | Samples | Median | p90 |
+|---|---|---|---|---|
+| v2 | counts only pools that pay out SOL, USDC or USDT | 1,181 | 80 bps | 738 bps |
+| v3 | Orca Whirlpool, Raydium CLMM and Meteora DLMM simulated on live ticks and bins | 703 | 55 bps | 532 bps |
+| v4 | PumpSwap simulated on live reserves and its market cap fee tier | 1,261 | 32 bps | 453 bps |
+| All models | every accepted sample since 5 Dec 2026 | 4,020 | 52 bps | 782 bps |
 
-| Change, scored on identical quotes | Samples | Median, new against old | p90, new against old |
-|---|---|---|---|
-| Count only SOL and dollar pools | 1,181 | 80 against 144 bps | 738 against 2,246 bps |
-| Simulate concentrated pools on their live ticks and bins | 703 | 55 against 69 bps | 532 against 639 bps |
-| Add PumpSwap reserves and fee tiers | 129 | 30 against 95 bps | 580 against 792 bps |
-
-All 2,893 accepted samples across every model: median 73 bps, p90 1,056 bps. The v4 sample is still small. The full scoreboard, error by size and pool, and the worst samples are at `/accuracy`.
+On the same 1,261 quotes, the constant product model (v2) scored a median of 69 bps and a p90 of 669 bps, against 32 and 453 bps for v4. The live scoreboard, error by size and pool, and the worst samples are at `/accuracy`.
 
 ## How the CoinGecko API is used
 
