@@ -568,3 +568,30 @@ Open items:
 - The Raydium dynamic fee is taken at swap start.
 - Wallet valuation still uses exit pairs on the constant product curve.
 - `/accuracy` screenshots for this change were not taken.
+
+## Phase 2 done, 2026-12-19
+
+Live numbers from the production API, taken 19 Dec 2026 at 21:50 UTC:
+
+| Model | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| v2 exit pairs | 1,181 | 80 | 738 |
+| v3 onchain CLMM | 703 | 55 | 532 |
+| v4 onchain pools | 1,261 | 32 | 453 |
+| All models | 4,020 | 52 | 782 |
+
+On the same 1,261 quotes, v2 scored 69 and 669 bps against 32 and 453 bps for v4.
+
+Goals:
+- Over 2,000 samples: met.
+- Median under 50 bps: met by v4 (32 bps). The all models figure, at 52 bps, still includes the older models.
+- p90 published: yes.
+
+Calibration runs in production: the latest sample was written at 21:50 UTC on 19 Dec.
+
+Left:
+- Wallet valuation still uses v2 (exit pairs on the constant product curve), not the onchain models.
+- A cold token page waits up to 3 s longer while pool accounts load; repeats within 10 s are cached.
+- Limit orders in Raydium CLMM and Meteora DLMM are not modelled, so those estimates err low.
+- The Raydium dynamic fee is taken at swap start.
+- `/v1/accuracy` returns every sample in `samples_detail` (up to 10,000 rows, about 826 KB at 3,561 samples). The web fetch now has 25 s, but the response keeps growing.
