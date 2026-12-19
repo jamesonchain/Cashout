@@ -107,6 +107,11 @@ pub struct PoolAttributes {
     pub name: String,
     pub reserve_in_usd: Option<String>,
     pub token_price_usd: Option<String>,
+    /// USD prices of the pool's base and quote tokens.
+    #[serde(default)]
+    pub base_token_price_usd: Option<String>,
+    #[serde(default)]
+    pub quote_token_price_usd: Option<String>,
     pub volume_usd: Option<VolumeUsd>,
     pub pool_created_at: Option<String>,
 }
@@ -453,6 +458,18 @@ mod tests {
         assert_eq!(relationships.dex_id(), Some("raydium"));
         assert_eq!(relationships.base_mint(), Some("6AJc"));
         assert_eq!(relationships.quote_mint(), Some("So11"));
+        assert_eq!(parsed.data[0].attributes.base_token_price_usd, None);
+        let priced = r#"{"data":[{"id":"p","type":"pool","attributes":{"address":"Czfq","name":"SOL / USDC","reserve_in_usd":"13796013.9","base_token_price_usd":"55.3486","quote_token_price_usd":"0.99971"}}]}"#;
+        let priced: ApiListResponse<Resource<PoolAttributes>> =
+            serde_json::from_str(priced).expect("priced pool");
+        assert_eq!(
+            priced.data[0].attributes.base_token_price_usd.as_deref(),
+            Some("55.3486")
+        );
+        assert_eq!(
+            priced.data[0].attributes.quote_token_price_usd.as_deref(),
+            Some("0.99971")
+        );
         let trades = r#"{"data":[{"id":"t1","type":"trade","attributes":{"block_number":1,"block_timestamp":"2026-12-08T21:54:00Z","from_token_address":"6AJc","from_token_amount":"32.5","is_anomalous":false,"kind":"sell","price_from_in_currency_token":"0.0001","price_from_in_usd":"0.0066","price_to_in_currency_token":"1","price_to_in_usd":"59.98","to_token_address":"So11","to_token_amount":"0.0035","tx_from_address":"abc","tx_hash":"hash1","volume_in_usd":"0.21"}}],"meta":{}}"#;
         let parsed: ApiListResponse<Resource<TradeAttributes>> =
             serde_json::from_str(trades).expect("trades decode");
