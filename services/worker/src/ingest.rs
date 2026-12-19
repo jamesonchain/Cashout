@@ -65,7 +65,9 @@ impl ResponseCache for MemoryCache {
 }
 
 pub struct RedisCache {
-    connection: tokio::sync::Mutex<redis::aio::MultiplexedConnection>,
+    /// A multiplexed connection is cloned per command and pipelines them, so concurrent reads do
+    /// not wait on each other.
+    connection: redis::aio::MultiplexedConnection,
 }
 
 impl RedisCache {
@@ -76,9 +78,7 @@ impl RedisCache {
             .get_multiplexed_async_connection()
             .await
             .map_err(|error| format!("redis connect failed: {}", error.kind_name()))?;
-        Ok(Self {
-            connection: tokio::sync::Mutex::new(connection),
-        })
+        Ok(Self { connection })
     }
 }
 
@@ -98,12 +98,12 @@ impl RedisKind for redis::RedisError {
 
 impl ResponseCache for RedisCache {
     async fn get(&self, key: &str) -> Option<Vec<u8>> {
-        let mut connection = self.connection.lock().await;
+        let mut connection = self.connection.clone();
         tokio::time::timeout(
             CACHE_TIMEOUT,
             redis::cmd("GET")
                 .arg(key)
-                .query_async::<Option<Vec<u8>>>(&mut *connection),
+                .query_async::<Option<Vec<u8>>>(&mut connection),
         )
         .await
         .ok()
@@ -111,7 +111,7 @@ impl ResponseCache for RedisCache {
         .flatten()
     }
     async fn set(&self, key: &str, value: &[u8], ttl_seconds: u64) {
-        let mut connection = self.connection.lock().await;
+        let mut connection = self.connection.clone();
         let _ = tokio::time::timeout(
             CACHE_TIMEOUT,
             redis::cmd("SET")
@@ -119,7 +119,7 @@ impl ResponseCache for RedisCache {
                 .arg(value)
                 .arg("EX")
                 .arg(ttl_seconds)
-                .query_async::<()>(&mut *connection),
+                .query_async::<()>(&mut connection),
         )
         .await;
     }
