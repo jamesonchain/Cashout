@@ -147,6 +147,8 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
 const ONCHAIN_DEX_IDS: [&str; 3] = ["orca", "raydium-clmm", "meteora"];
 /// Concentrated pools simulated per token, deepest first.
 const ONCHAIN_POOLS_PER_TOKEN: usize = 3;
+/// Longest wait for one pool's accounts.
+const ONCHAIN_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Engine snapshots for the exit pools, with the deepest concentrated ones carrying a curve
 /// simulated on their live accounts. A pool that cannot be read keeps the constant product curve,
@@ -168,16 +170,30 @@ async fn with_onchain_curves<A: AccountCache>(
         })
         .collect();
     ranked.sort_by(|left, right| right.1.reserve_usd.total_cmp(&left.1.reserve_usd));
-    let mut tried = 0;
-    for (pool, snapshot) in ranked.iter_mut() {
-        if tried == ONCHAIN_POOLS_PER_TOKEN {
-            break;
+    // Loads run together and each is capped, so the quotes still follow the snapshot within the
+    // 15 second rule.
+    let chosen: Vec<usize> = ranked
+        .iter()
+        .enumerate()
+        .filter(|(_, (pool, _))| ONCHAIN_DEX_IDS.contains(&pool.dex_id().unwrap_or_default()))
+        .map(|(index, _)| index)
+        .take(ONCHAIN_POOLS_PER_TOKEN)
+        .collect();
+    let loads = chosen.iter().map(|index| {
+        let pool = ranked[*index].0;
+        async move {
+            tokio::time::timeout(
+                ONCHAIN_LOAD_TIMEOUT,
+                crate::onchain::exit_curve(loader, pool, mint, decimals, price, now),
+            )
+            .await
+            .unwrap_or_else(|_| Err("timed out".to_owned()))
         }
-        if !ONCHAIN_DEX_IDS.contains(&pool.dex_id().unwrap_or_default()) {
-            continue;
-        }
-        tried += 1;
-        match crate::onchain::exit_curve(loader, pool, mint, decimals, price, now).await {
+    });
+    let results = futures_util::future::join_all(loads).await;
+    for (index, result) in chosen.into_iter().zip(results) {
+        let (pool, snapshot) = &mut ranked[index];
+        match result {
             Ok(found) => {
                 snapshot.exit_curve = Some(std::sync::Arc::new(found.curve));
                 snapshot.fee_bps = found.fee_bps;
