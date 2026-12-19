@@ -104,7 +104,7 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
         <div><span className="field-label">Median error</span><strong className="num">{Math.round(data.median_abs_error_bps)}<small className="unit">bps</small></strong></div>
         <div><span className="field-label">P90 error</span><strong className="num">{Math.round(data.p90_abs_error_bps)}<small className="unit">bps</small></strong></div>
         <div><span className="field-label">Accepted samples</span><strong className="num">{data.samples.toLocaleString("en-US")}</strong><small>{tokens} tokens</small></div>
-        <div><span className="field-label">Last run</span><strong className="timer">{lastRun ? <LiveTimer at={lastRun} /> : "Never"}</strong><small>{data.period_start && data.period_end ? `Covers ${data.period_start.slice(0, 16)} to ${data.period_end.slice(11, 16)} UTC` : "No period yet"}</small></div>
+        <div><span className="field-label">Last run</span><strong className="timer">{lastRun ? <LiveTimer at={lastRun} /> : "Never"}</strong><small>{data.period_start && data.period_end ? `Covers ${data.period_start.slice(0, 16)} to ${data.period_end.slice(0, 16)} UTC` : "No period yet"}</small></div>
       </section>
 
       {thin ? (
