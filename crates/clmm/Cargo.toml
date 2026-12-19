@@ -8,13 +8,14 @@ description = "Decodes concentrated liquidity pool accounts and simulates sells 
 [features]
 default = []
 # Reads pool accounts over Solana JSON-RPC.
-rpc = ["dep:reqwest", "dep:serde_json", "dep:base64"]
+rpc = ["dep:reqwest", "dep:serde_json", "dep:base64", "dep:futures-util"]
 
 [dependencies]
 solana-pubkey = { version = "2.4", features = ["curve25519"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"], optional = true }
 serde_json = { version = "1", optional = true }
 base64 = { version = "0.22", optional = true }
+futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
 base64 = "0.22"

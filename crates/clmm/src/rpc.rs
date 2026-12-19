@@ -100,15 +100,15 @@ impl<C: AccountCache> RpcLoader<C> {
 
     /// Accounts in the order asked, None where an account does not exist.
     pub async fn accounts(&self, keys: &[Pubkey]) -> Result<Vec<Option<Account>>, LoadError> {
-        let mut found: Vec<Option<Option<Account>>> = Vec::with_capacity(keys.len());
-        for key in keys {
-            found.push(
+        // One round trip per key, all at once: a remote cache must not add its latency per account.
+        let mut found: Vec<Option<Option<Account>>> =
+            futures_util::future::join_all(keys.iter().map(|key| async move {
                 self.cache
                     .get(&cache_key(key))
                     .await
-                    .and_then(|bytes| decode(&bytes)),
-            );
-        }
+                    .and_then(|bytes| decode(&bytes))
+            }))
+            .await;
         let missing: Vec<usize> = found
             .iter()
             .enumerate()
@@ -118,14 +118,19 @@ impl<C: AccountCache> RpcLoader<C> {
         for batch in missing.chunks(BATCH) {
             let wanted: Vec<String> = batch.iter().map(|index| keys[*index].to_string()).collect();
             let fetched = self.get_multiple(&wanted).await?;
+            futures_util::future::join_all(batch.iter().zip(&fetched).map(
+                |(index, account)| async move {
+                    self.cache
+                        .set(
+                            &cache_key(&keys[*index]),
+                            &encode(account),
+                            self.ttl_seconds,
+                        )
+                        .await;
+                },
+            ))
+            .await;
             for (index, account) in batch.iter().zip(fetched) {
-                self.cache
-                    .set(
-                        &cache_key(&keys[*index]),
-                        &encode(&account),
-                        self.ttl_seconds,
-                    )
-                    .await;
                 found[*index] = Some(account);
             }
         }
