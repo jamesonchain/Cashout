@@ -2,7 +2,7 @@
 
 use crate::cg::{PoolResource, parse_usd};
 use crate::ingest::ResponseCache;
-use cashout_clmm::curve::{Leg, usd_exit_curve};
+use cashout_clmm::curve::Leg;
 use cashout_clmm::rpc::{AccountCache, RpcLoader};
 use solana_sdk::pubkey::Pubkey;
 use std::str::FromStr;
@@ -65,28 +65,25 @@ pub async fn exit_curve<C: AccountCache>(
     let received = Pubkey::from_str(other)
         .map_err(|_| "pair mint is not a public key")?
         .to_bytes();
-    let model = loader
-        .pool_model(&key)
-        .await
-        .map_err(|error| error.to_string())?;
-    let curve = usd_exit_curve(
-        &model,
-        Leg {
-            mint: &sold,
-            decimals,
-            price_usd,
-        },
-        Leg {
-            mint: &received,
-            decimals: other_decimals,
-            price_usd: other_price,
-        },
-        now,
-    )
-    .ok_or("the pool does not hold this token")?;
+    let found = loader
+        .dollar_curve(
+            &key,
+            Leg {
+                mint: &sold,
+                decimals,
+                price_usd,
+            },
+            Leg {
+                mint: &received,
+                decimals: other_decimals,
+                price_usd: other_price,
+            },
+            now,
+        )
+        .await?;
     Ok(OnchainCurve {
-        curve,
-        fee_bps: model.fee_rate() * 10_000.0,
+        curve: found.curve,
+        fee_bps: found.fee_bps,
     })
 }
 
