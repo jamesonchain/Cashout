@@ -9,12 +9,15 @@ export const dynamic = "force-dynamic";
 
 /** The model version the calibration worker runs now. */
 const CURRENT_MODEL = "v4-onchain-pools";
+const ACCURACY_TIMEOUT_MS = 25_000;
 
 export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses.", openGraph: { title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." }, twitter: { card: "summary_large_image", title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." } };
 
 export default async function AccuracyPage() {
   const [data, current, exitPairs] = await Promise.all([
-    getApiOrNull<AccuracyData>("/v1/accuracy", 60),
+    // The full sample list is large and grows with every run; a short timeout made the cached
+    // copy's background refresh fail, so the page kept serving an old scoreboard.
+    getApiOrNull<AccuracyData>("/v1/accuracy", 60, ACCURACY_TIMEOUT_MS),
     getApiOrNull<BreakdownData>(`/v1/accuracy/breakdown?model=${CURRENT_MODEL}`, 60),
     getApiOrNull<BreakdownData>("/v1/accuracy/breakdown?model=v2-exit-pairs", 60),
   ]);
