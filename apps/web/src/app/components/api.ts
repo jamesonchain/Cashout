@@ -54,10 +54,10 @@ export function serverApiUrl(): string {
   return SERVER_API_URL;
 }
 
-export async function getApiOrNull<T>(path: string, revalidateSeconds = 0): Promise<T | null> {
+export async function getApiOrNull<T>(path: string, revalidateSeconds = 0, timeoutMs = API_TIMEOUT_MS): Promise<T | null> {
   try {
     const options = revalidateSeconds > 0 ? { next: { revalidate: revalidateSeconds } } : { cache: "no-store" as const };
-    const response = await fetch(`${SERVER_API_URL}${path}`, { ...options, signal: AbortSignal.timeout(API_TIMEOUT_MS) });
+    const response = await fetch(`${SERVER_API_URL}${path}`, { ...options, signal: AbortSignal.timeout(timeoutMs) });
     return response.ok ? ((await response.json()) as T) : null;
   } catch {
     return null;
