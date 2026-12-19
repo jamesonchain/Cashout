@@ -16,6 +16,7 @@ bs58 = "0.2"
 cashout-clmm = { path = "../../crates/clmm", features = ["rpc"] }
 cashout-coingecko = { path = "../../crates/coingecko" }
 cashout-engine = { path = "../../crates/engine" }
+solana-pubkey = "2.4"
 dotenvy = "0.15"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

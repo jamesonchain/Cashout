@@ -947,6 +947,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "solana-pubkey",
  "sqlx",
  "tokio",
  "tower-http",

@@ -30,6 +30,7 @@ use tracing::info;
 mod breakdown;
 mod market;
 mod onchain;
+mod pool_accounts;
 mod stats;
 mod wallet_cache;
 
@@ -44,6 +45,8 @@ struct AppState {
     registry_rpc_url: String,
     registry_cache: Arc<tokio::sync::Mutex<Option<(Instant, serde_json::Value)>>>,
     wallet_cache: Arc<wallet_cache::WalletCache>,
+    /// Reads concentrated pools from their accounts over SOLANA_RPC_URL.
+    pool_loader: Arc<cashout_clmm::rpc::RpcLoader<pool_accounts::RedisAccounts>>,
 }
 type RateLimiter = Arc<Mutex<HashMap<IpAddr, RateWindow>>>;
 struct RateWindow {
@@ -349,6 +352,77 @@ async fn onchain_authorities(
     Some((mint_authority_active, freeze_authority_active))
 }
 
+/// Dollar exit curves for the deepest concentrated exit pools, simulated on their live accounts
+/// (Phase 2 v3). A pool that cannot be read keeps the constant product curve, with a log line.
+async fn onchain_curves(
+    state: &AppState,
+    mint: &str,
+    decimals: u8,
+    spot: f64,
+    pools: &[&cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>],
+) -> HashMap<String, (Vec<(f64, f64)>, f64)> {
+    let mut ranked: Vec<_> = pools
+        .iter()
+        .filter(|pool| {
+            let dex = pool
+                .relationships
+                .as_ref()
+                .and_then(|value| value.dex_id())
+                .unwrap_or_default();
+            pool_accounts::ONCHAIN_DEX_IDS.contains(&dex)
+        })
+        .filter_map(|pool| {
+            parse_number(pool.attributes.reserve_in_usd.as_deref()).map(|reserve| (reserve, *pool))
+        })
+        .collect();
+    ranked.sort_by(|left, right| right.0.total_cmp(&left.0));
+    let now = chrono::Utc::now().timestamp();
+    let loads = ranked
+        .into_iter()
+        .take(pool_accounts::ONCHAIN_POOLS_PER_TOKEN)
+        .filter_map(|(_, pool)| {
+            let relationships = pool.relationships.as_ref()?;
+            let (base, quote) = (relationships.base_mint()?, relationships.quote_mint()?);
+            let (other, other_price) = if base == mint {
+                (quote, pool.attributes.quote_token_price_usd.as_deref())
+            } else {
+                (base, pool.attributes.base_token_price_usd.as_deref())
+            };
+            let other_price = parse_number(other_price)?;
+            let side = pool_accounts::PoolSide {
+                address: &pool.attributes.address,
+                other_mint: other,
+                other_price_usd: other_price,
+            };
+            Some(async move {
+                (
+                    pool.attributes.address.clone(),
+                    pool_accounts::dollar_curve(
+                        &state.pool_loader,
+                        side,
+                        mint,
+                        decimals,
+                        spot,
+                        now,
+                    )
+                    .await,
+                )
+            })
+        });
+    let mut curves = HashMap::new();
+    for (address, result) in futures_util::future::join_all(loads).await {
+        match result {
+            Ok(found) => {
+                curves.insert(address, found);
+            }
+            Err(error) => {
+                tracing::warn!(pool = %address, %error, "onchain pool model failed; using constant product")
+            }
+        }
+    }
+    curves
+}
+
 /// True when selling `mint` into this pool pays out SOL, USDC or USDT. Pools without pairing
 /// data are kept. Pools against other tokens, such as launch curves quoted in the token, hold
 /// reserves in dollar terms but are not a cash exit (Phase 2 calibration: median error 136 to
@@ -466,14 +540,30 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             })
         })
         .collect::<Vec<_>>();
+    let exit_resources: Vec<_> = pools
+        .data
+        .iter()
+        .filter(|pool| is_exit_pool(mint, pool))
+        .collect();
+    let curves = onchain_curves(
+        state,
+        mint,
+        token.data.attributes.decimals,
+        spot,
+        &exit_resources,
+    )
+    .await;
     let snapshots = pool_facts
         .iter()
-        .map(|pool| PoolSnapshot {
-            reserve_usd: pool.liquidity_usd,
-            fee_bps: 30.0,
-            effective_depth_factor: 1.0,
-            volume_24h_usd: pool.volume_24h_usd,
-            exit_curve: None,
+        .map(|pool| {
+            let simulated = curves.get(&pool.address);
+            PoolSnapshot {
+                reserve_usd: pool.liquidity_usd,
+                fee_bps: simulated.map_or(30.0, |(_, fee)| *fee),
+                effective_depth_factor: 1.0,
+                volume_24h_usd: pool.volume_24h_usd,
+                exit_curve: simulated.map(|(curve, _)| Arc::new(curve.clone())),
+            }
         })
         .collect::<Vec<_>>();
     if snapshots.is_empty() {
@@ -1642,7 +1732,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cg_key = env::var("COINGECKO_API_KEY")?;
     let db = PgPool::connect(&database_url).await?;
     sqlx::migrate!("../../migrations").run(&db).await?;
+    let solana_rpc_url = env::var("SOLANA_RPC_URL")
+        .unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".to_owned());
+    let pool_loader = Arc::new(cashout_clmm::rpc::RpcLoader::new(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .build()
+            .unwrap_or_default(),
+        solana_rpc_url,
+        pool_accounts::redis_accounts(env::var("REDIS_URL").ok().as_deref()).await,
+        pool_accounts::ACCOUNT_TTL_SECONDS,
+    ));
     let state = AppState {
+        pool_loader,
         db,
         http: reqwest::Client::new(),
         helius_api_key: env::var("HELIUS_API_KEY")
