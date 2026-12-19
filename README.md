@@ -54,6 +54,12 @@ Numbers from the production API (`/v1/accuracy` and `/v1/accuracy/breakdown?mode
 
 On the same 1,261 quotes, the constant product model (v2) scored a median of 69 bps and a p90 of 669 bps, against 32 and 453 bps for v4. The live scoreboard, error by size and pool, and the worst samples are at `/accuracy`.
 
+## What changed in Phase 2
+
+* **Launch curves in listed depth.** CoinGecko lists every pool that holds a token, including launch curves of other tokens quoted in it. For one token, 12 such curves held about 78K of its 115K dollars of listed liquidity. Selling into them buys the other token, not dollars, so only SOL, USDC and USDT pairs now count as exit depth.
+* **Onchain pool models.** Orca Whirlpool, Raydium CLMM, Meteora DLMM and PumpSwap pools are read from their live accounts and the sale is simulated across their real ticks, bins or reserves. Each decoder follows the protocol's open source program, SDK or IDL, and reproduces recorded direct Jupiter quotes to 0.00 bps in tests.
+* **PumpSwap fee tiers.** PumpSwap charges by market cap tier, not a flat fee. The recorded pool paid 105 bps (20 LP, 5 protocol, 80 creator) against the 30 bps the engine assumed, and the smallest tier pays 125 bps. Its price also uses effective quote reserves, which include a signed virtual reserve.
+
 ## How the CoinGecko API is used
 
 Every market number on screen starts with the CoinGecko API. All calls go through our server, so the key never reaches a browser. Each call below is in the code under `crates/coingecko`, `services/api`, and `services/worker`.
