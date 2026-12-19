@@ -86,6 +86,7 @@ pub struct RpcLoader<C> {
     url: String,
     cache: C,
     ttl_seconds: u64,
+    calls: std::sync::atomic::AtomicU32,
 }
 
 impl<C: AccountCache> RpcLoader<C> {
@@ -95,7 +96,13 @@ impl<C: AccountCache> RpcLoader<C> {
             url: url.into(),
             cache,
             ttl_seconds,
+            calls: std::sync::atomic::AtomicU32::new(0),
         }
+    }
+
+    /// getMultipleAccounts requests sent so far, for the budget log.
+    pub fn calls(&self) -> u32 {
+        self.calls.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Accounts in the order asked, None where an account does not exist.
@@ -138,6 +145,8 @@ impl<C: AccountCache> RpcLoader<C> {
     }
 
     async fn get_multiple(&self, keys: &[String]) -> Result<Vec<Option<Account>>, LoadError> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let body = serde_json::json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -388,6 +397,7 @@ mod tests {
             2,
             "repeats come from the cache"
         );
+        assert_eq!(loader.calls(), 2);
     }
 
     #[tokio::test]
