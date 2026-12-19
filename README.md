@@ -41,14 +41,20 @@ Stablecoins and SOL carry no haircut by rule. Unpriced tokens are listed, never 
 
 ## Accuracy, real numbers
 
-257 accepted samples across 51 tokens, taken on 5 Dec 2026 between 14:12 and 14:29 UTC. Each is a Cashout prediction and a Jupiter quote taken no more than 15 seconds apart. 51 more samples were rejected and are counted, not hidden.
+Every estimate is checked against a real Jupiter quote taken within 15 seconds of the snapshot it used. Calibration runs every 30 minutes at five sale sizes, from 100 to 100,000 USD. Each sample also stores the previous model's estimate, so every change is scored on the same quotes.
 
-* Median absolute error: **63 bps** (half of estimates within 0.63 percent of the Jupiter quote)
-* P90 absolute error: **785 bps**
-* By sale size: 100 USD median 43, p90 151 bps; 1,000 USD median 67, p90 402 bps; 10,000 USD median 150, p90 2,003 bps
-* By dex: Raydium median 37 bps (85 samples); Pump.fun AMM median 128 bps (144 samples); Meteora DLMM median 101 bps (19 samples)
+Current model (v4), which reads Orca, Raydium CLMM, Meteora DLMM and PumpSwap pools from their live accounts:
 
-This is thin data: two runs on one day. Large sales of thin pump.fun tokens miss most. The full scoreboard, with the ten worst samples, is at `/accuracy`.
+* 129 samples: median error **30 bps**, p90 **580 bps**. The previous constant product model scored 95 and 792 bps on the same quotes.
+* By sale size: 100 USD median 15 bps; 1,000 USD 23 bps; 5,000 USD 41 bps; 25,000 USD 45 bps; 100,000 USD 76 bps.
+
+| Change, scored on identical quotes | Samples | Median, new against old | p90, new against old |
+|---|---|---|---|
+| Count only SOL and dollar pools | 1,181 | 80 against 144 bps | 738 against 2,246 bps |
+| Simulate concentrated pools on their live ticks and bins | 703 | 55 against 69 bps | 532 against 639 bps |
+| Add PumpSwap reserves and fee tiers | 129 | 30 against 95 bps | 580 against 792 bps |
+
+All 2,893 accepted samples across every model: median 73 bps, p90 1,056 bps. The v4 sample is still small. The full scoreboard, error by size and pool, and the worst samples are at `/accuracy`.
 
 ## How the CoinGecko API is used
 
