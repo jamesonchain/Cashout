@@ -936,6 +936,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bs58 0.2.5",
+ "cashout-clmm",
  "cashout-coingecko",
  "cashout-engine",
  "chrono",

@@ -13,6 +13,7 @@ axum = { version = "0.8", features = ["ws"] }
 tower-http = { version = "0.6", features = ["cors"] }
 base64 = "0.22"
 bs58 = "0.2"
+cashout-clmm = { path = "../../crates/clmm", features = ["rpc"] }
 cashout-coingecko = { path = "../../crates/coingecko" }
 cashout-engine = { path = "../../crates/engine" }
 dotenvy = "0.15"
