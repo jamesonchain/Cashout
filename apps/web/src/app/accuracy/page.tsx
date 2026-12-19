@@ -8,7 +8,7 @@ import { AccuracyView } from "./accuracy-view";
 export const dynamic = "force-dynamic";
 
 /** The model version the calibration worker runs now. */
-const CURRENT_MODEL = "v3-onchain-clmm";
+const CURRENT_MODEL = "v4-onchain-pools";
 
 export const metadata: Metadata = { title: "Accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses.", openGraph: { title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." }, twitter: { card: "summary_large_image", title: "Cashout accuracy", description: "Every Cashout estimate checked against a real Jupiter quote, published with the misses." } };
 
