@@ -522,3 +522,49 @@ The largest error source is constant product, specifically PumpSwap main pools a
 The cause found so far: CoinGecko lists every pool that holds a token, including launch curves of other tokens quoted in it. For JIMMY, 12 `pump-fun` pools such as "APED / JIMMY" hold about 78K of the 115K dollars of listed liquidity. Selling JIMMY into them buys APED, not dollars, but the engine counted them as exit depth.
 
 Next: count only SOL, USDC and USDT pairs as depth, and score the change against the old model on the same quotes before keeping it. The concentrated pool simulations follow.
+
+## Phase 2, Sub steps C and D: modelling the real pools, 2026-12-19
+
+Each change was scored against the previous model on the same Jupiter quotes. Every sample stores both estimates. The figures below are accepted samples, with median and p90 absolute error in bps.
+
+| Model | What it does | Samples | Median, new against old | p90, new against old |
+|---|---|---|---|---|
+| v2 exit pairs | counts only pools that pay out SOL, USDC or USDT; v1 also counted launch curves of other tokens quoted in the token | 1,181 | 80 against 144 | 738 against 2,246 |
+| v3 onchain CLMM | Orca Whirlpool, Raydium CLMM and Meteora DLMM simulated on live ticks and bins | 703 | 55 against 69 | 532 against 639 |
+| v4 onchain pools | adds PumpSwap on live effective reserves and market cap fee tier (20 + 5 + 80 bps on the recorded pool, not a flat 30) | 129 | 30 against 95 | 580 against 792 |
+
+v4 by size:
+
+| Size | Median bps | p90 bps |
+|---|---|---|
+| $100 | 15 | 70 |
+| $1,000 | 23 | 119 |
+| $5,000 | 41 | 568 |
+| $25,000 | 45 | 1,607 |
+| $100,000 | 76 | 926 |
+
+The p90 at $25,000 is a small-sample figure.
+
+The full scoreboard mixes all models: 2,893 accepted samples, median 73 bps, p90 1,056 bps.
+
+`crates/clmm` holds the decoders, written from each protocol's open source program, SDK and IDL. Each sell simulation reproduces recorded direct Jupiter quotes to 0.00 bps on real mainnet fixtures:
+
+| Pool | Fixture slot | Quotes reproduced |
+|---|---|---|
+| Whirlpool | 482,950,075 | 1, 100 and 1,000 SOL |
+| Raydium CLMM | 482,955,110 | 100, 300 and 1,000 SOL |
+| Meteora DLMM | 482,955,930 | 30, 100 and 300 SOL |
+| PumpSwap | 483,443,967 | three sizes |
+
+How it runs:
+- Account reads are cached in Redis for 10 s.
+- Pools load concurrently, capped at 3 s each, so quotes stay within the 15 s rule.
+- Any pool that cannot be decoded falls back to the constant product curve, and the reason is logged.
+- The API token exit uses the same models.
+
+Open items:
+- v4 has only 129 samples; the worker needs `CALIBRATION_ENABLED=true`, `JUPITER_API_KEY` and `SOLANA_RPC_URL` on Railway to keep adding them.
+- Limit orders in Raydium CLMM and DLMM are not modelled, so those estimates err low.
+- The Raydium dynamic fee is taken at swap start.
+- Wallet valuation still uses exit pairs on the constant product curve.
+- `/accuracy` screenshots for this change were not taken.
