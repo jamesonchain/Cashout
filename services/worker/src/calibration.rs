@@ -394,6 +394,8 @@ pub struct RunStats {
     pub coingecko_rate_limited: u32,
     pub jupiter_calls: u32,
     pub jupiter_rate_limited: u32,
+    /// Solana RPC requests for pool accounts.
+    pub rpc_calls: u32,
     pub seconds: f64,
 }
 
@@ -401,7 +403,7 @@ impl RunStats {
     /// One line with every counter, for the worker log.
     pub fn log_line(&self) -> String {
         format!(
-            "calibration: tokens_tried={} tokens_sampled={} accepted={} rejected={} skipped={} coingecko_calls={} coingecko_cache_hits={} coingecko_rate_limited={} jupiter_calls={} jupiter_rate_limited={} seconds={:.1}",
+            "calibration: tokens_tried={} tokens_sampled={} accepted={} rejected={} skipped={} coingecko_calls={} coingecko_cache_hits={} coingecko_rate_limited={} jupiter_calls={} jupiter_rate_limited={} rpc_calls={} seconds={:.1}",
             self.tokens_tried,
             self.tokens_sampled,
             self.accepted,
@@ -412,6 +414,7 @@ impl RunStats {
             self.coingecko_rate_limited,
             self.jupiter_calls,
             self.jupiter_rate_limited,
+            self.rpc_calls,
             self.seconds
         )
     }
@@ -503,6 +506,7 @@ pub async fn run_once<T: CgTransport, C: ResponseCache, A: AccountCache>(
 ) -> Result<RunStats, sqlx::Error> {
     let started = Instant::now();
     let (cg_calls, cg_hits, cg_limited) = (cg.calls(), cg.cache_hits(), cg.rate_limited());
+    let rpc_before = onchain.map_or(0, RpcLoader::calls);
     let (jup_calls, jup_limited) = (jupiter.calls(), jupiter.rate_limited());
     let tracked = crate::ingest::tracked_mints(db).await?;
     let order = sampling_order(&tracked, &last_sampled(db).await?, max_tokens);
@@ -544,6 +548,7 @@ pub async fn run_once<T: CgTransport, C: ResponseCache, A: AccountCache>(
     stats.coingecko_rate_limited = cg.rate_limited() - cg_limited;
     stats.jupiter_calls = jupiter.calls() - jup_calls;
     stats.jupiter_rate_limited = jupiter.rate_limited() - jup_limited;
+    stats.rpc_calls = onchain.map_or(0, RpcLoader::calls) - rpc_before;
     stats.seconds = started.elapsed().as_secs_f64();
     println!("{}", stats.log_line());
     Ok(stats)
@@ -855,11 +860,12 @@ mod tests {
             coingecko_rate_limited: 0,
             jupiter_calls: 16,
             jupiter_rate_limited: 1,
+            rpc_calls: 9,
             seconds: 41.25,
         };
         assert_eq!(
             stats.log_line(),
-            "calibration: tokens_tried=4 tokens_sampled=3 accepted=14 rejected=1 skipped=1 coingecko_calls=8 coingecko_cache_hits=0 coingecko_rate_limited=0 jupiter_calls=16 jupiter_rate_limited=1 seconds=41.2"
+            "calibration: tokens_tried=4 tokens_sampled=3 accepted=14 rejected=1 skipped=1 coingecko_calls=8 coingecko_cache_hits=0 coingecko_rate_limited=0 jupiter_calls=16 jupiter_rate_limited=1 rpc_calls=9 seconds=41.2"
         );
     }
 
