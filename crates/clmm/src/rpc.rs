@@ -192,6 +192,35 @@ impl<C: AccountCache> RpcLoader<C> {
     }
 }
 
+/// A pool's simulated exit curve in dollars and its fee in basis points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DollarCurve {
+    pub curve: Vec<(f64, f64)>,
+    pub fee_bps: f64,
+}
+
+impl<C: AccountCache> RpcLoader<C> {
+    /// Loads `pool` and simulates selling `sold` into it, priced in dollars with `received`.
+    pub async fn dollar_curve(
+        &self,
+        pool: &Pubkey,
+        sold: crate::curve::Leg<'_>,
+        received: crate::curve::Leg<'_>,
+        now: i64,
+    ) -> Result<DollarCurve, String> {
+        let model = self
+            .pool_model(pool)
+            .await
+            .map_err(|error| error.to_string())?;
+        let curve = crate::curve::usd_exit_curve(&model, sold, received, now)
+            .ok_or("the pool does not trade this token, or a price is missing")?;
+        Ok(DollarCurve {
+            curve,
+            fee_bps: model.fee_rate() * 10_000.0,
+        })
+    }
+}
+
 fn cache_key(key: &Pubkey) -> String {
     format!("cashout:account:{key}")
 }
