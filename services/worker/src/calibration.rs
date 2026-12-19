@@ -142,10 +142,10 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
     }
 }
 
-/// CoinGecko DEX ids whose pools this worker can read and simulate: Whirlpool, Raydium CLMM and
-/// Meteora DLMM.
-const ONCHAIN_DEX_IDS: [&str; 3] = ["orca", "raydium-clmm", "meteora"];
-/// Concentrated pools simulated per token, deepest first.
+/// CoinGecko DEX ids whose pools this worker can read and simulate: Whirlpool, Raydium CLMM,
+/// Meteora DLMM and PumpSwap.
+const ONCHAIN_DEX_IDS: [&str; 4] = ["orca", "raydium-clmm", "meteora", "pumpswap"];
+/// Pools simulated per token, deepest first.
 const ONCHAIN_POOLS_PER_TOKEN: usize = 3;
 /// Longest wait for one pool's accounts.
 const ONCHAIN_LOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -297,9 +297,10 @@ pub struct Sample {
 }
 
 /// The model in use. v1 counted every listed pool as depth; v2 counts only SOL and dollar pairs;
-/// v3 also simulates concentrated pools on their live ticks or bins. Each version's baseline
-/// column holds the previous version's estimate for the same snapshot.
-pub const MODEL_VERSION: &str = "v3-onchain-clmm";
+/// v3 also simulates concentrated pools on their live ticks or bins; v4 adds PumpSwap pools on
+/// their live reserves and fee tier. From v3 on, the baseline column holds the v2 estimate (exit
+/// pairs on the constant product curve) for the same snapshot.
+pub const MODEL_VERSION: &str = "v4-onchain-pools";
 const BASELINE_MODEL_VERSION: &str = "v1";
 
 impl Sample {
