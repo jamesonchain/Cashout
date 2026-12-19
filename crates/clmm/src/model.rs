@@ -17,6 +17,7 @@ pub enum Program {
     Whirlpool,
     RaydiumClmm,
     MeteoraDlmm,
+    PumpSwap,
 }
 
 impl Program {
@@ -26,6 +27,7 @@ impl Program {
             (crate::whirlpool::PROGRAM_ID, Self::Whirlpool),
             (crate::raydium_clmm::PROGRAM_ID, Self::RaydiumClmm),
             (crate::dlmm::PROGRAM_ID, Self::MeteoraDlmm),
+            (crate::pumpswap::PROGRAM_ID, Self::PumpSwap),
         ]
         .into_iter()
         .find(|(id, _)| id == owner)
@@ -63,6 +65,15 @@ pub fn plan(program: Program, pool: &Pubkey, data: &[u8]) -> Result<Vec<Pubkey>,
                 .map(|index| crate::dlmm::bin_array_address(pool, i64::from(index)))
                 .collect()
         }
+        Program::PumpSwap => {
+            let state = crate::pumpswap::Pool::decode(data)?;
+            vec![
+                Pubkey::new_from_array(state.base_vault),
+                Pubkey::new_from_array(state.quote_vault),
+                Pubkey::new_from_array(state.base_mint),
+                crate::pumpswap::fee_config_address(),
+            ]
+        }
     })
 }
 
@@ -79,6 +90,11 @@ pub enum PoolModel {
         pool: DlmmPool,
         mint_x: [u8; 32],
         mint_y: [u8; 32],
+    },
+    /// Sells of the base token only; the quote side is not modelled.
+    PumpSwap {
+        pool: crate::pumpswap::PumpSwapPool,
+        base_mint: [u8; 32],
     },
 }
 
@@ -148,6 +164,23 @@ pub fn build(
                 mint_y,
             }
         }
+        Program::PumpSwap => {
+            let state = crate::pumpswap::Pool::decode(data)?;
+            let account = |index: usize, what: &'static str| {
+                extras
+                    .get(index)
+                    .and_then(Option::as_ref)
+                    .ok_or(DecodeError::Invalid(what))
+            };
+            let base = crate::pumpswap::token_amount(account(0, "missing base vault")?)?;
+            let quote = crate::pumpswap::token_amount(account(1, "missing quote vault")?)?;
+            let supply = crate::pumpswap::mint_supply(account(2, "missing base mint")?)?;
+            let config = crate::pumpswap::FeeConfig::decode(account(3, "missing fee config")?)?;
+            PoolModel::PumpSwap {
+                pool: crate::pumpswap::PumpSwapPool::new(&state, base, quote, supply, &config)?,
+                base_mint: state.base_mint,
+            }
+        }
     })
 }
 
@@ -166,6 +199,11 @@ impl PoolModel {
                 mint_y,
             } => (mint == mint_x || mint == mint_y)
                 .then(|| pool.sell(amount_in, mint == mint_x, now)),
+            Self::PumpSwap { pool, base_mint } => (mint == base_mint).then(|| SellResult {
+                amount_out: pool.sell_base(amount_in),
+                amount_in,
+                exhausted_known_range: false,
+            }),
         }
     }
 
@@ -174,6 +212,7 @@ impl PoolModel {
         match self {
             Self::Ticks { pool, .. } => pool.fee_rate,
             Self::Bins { pool, .. } => pool.base_fee_rate(),
+            Self::PumpSwap { pool, .. } => pool.fees.total_bps() as f64 / 10_000.0,
         }
     }
 }
@@ -290,6 +329,44 @@ mod tests {
             "bin_arrays",
             None,
         );
+    }
+
+    #[test]
+    fn pumpswap_plans_builds_and_sells_as_recorded() {
+        let json = fixture::load("pumpswap-FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ.json");
+        let pool = Pubkey::from_str(json["pool"].as_str().expect("pool")).expect("key");
+        let owner = Pubkey::from_str(json["program"].as_str().expect("program")).expect("owner");
+        assert_eq!(Program::from_owner(&owner), Some(Program::PumpSwap));
+        let data = fixture::account(&json, "/pool_data");
+        let needed = plan(Program::PumpSwap, &pool, &data).expect("plan");
+        let recorded = ["base_vault", "quote_vault", "base_mint", "fee_config"];
+        for (key, name) in needed.iter().zip(recorded) {
+            assert_eq!(key.to_string(), json[name].as_str().expect("address"));
+        }
+        let extras: Vec<Option<Vec<u8>>> = recorded
+            .iter()
+            .map(|name| Some(fixture::account(&json, &format!("/{name}_data"))))
+            .collect();
+        let model = build(Program::PumpSwap, &data, &extras).expect("build");
+        let base = Pubkey::from_str(json["base_mint"].as_str().expect("mint"))
+            .expect("key")
+            .to_bytes();
+        let quote = &json["quotes"][0];
+        let amount_in: f64 = quote["amount_in"]
+            .as_str()
+            .expect("in")
+            .parse()
+            .expect("number");
+        let expected: f64 = quote["amount_out"]
+            .as_str()
+            .expect("out")
+            .parse()
+            .expect("number");
+        let result = model
+            .sell(&base, amount_in, 0)
+            .expect("sells the base token");
+        assert!((result.amount_out - expected).abs() / expected * 10_000.0 < 0.5);
+        assert!((model.fee_rate() - 0.0105).abs() < 1e-12);
     }
 
     #[test]
