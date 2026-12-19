@@ -56,9 +56,10 @@ pub async fn redis_accounts(url: Option<&str>) -> RedisAccounts {
     RedisAccounts(connection)
 }
 
-/// CoinGecko DEX ids whose pools are read and simulated: Whirlpool, Raydium CLMM, Meteora DLMM.
-pub const ONCHAIN_DEX_IDS: [&str; 3] = ["orca", "raydium-clmm", "meteora"];
-/// Concentrated pools simulated per token, deepest first.
+/// CoinGecko DEX ids whose pools are read and simulated: Whirlpool, Raydium CLMM, Meteora DLMM
+/// and PumpSwap.
+pub const ONCHAIN_DEX_IDS: [&str; 4] = ["orca", "raydium-clmm", "meteora", "pumpswap"];
+/// Pools simulated per token, deepest first.
 pub const ONCHAIN_POOLS_PER_TOKEN: usize = 3;
 /// Longest wait for one pool's accounts.
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(3);
