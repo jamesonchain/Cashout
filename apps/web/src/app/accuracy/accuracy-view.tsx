@@ -145,7 +145,7 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
           <p className="chart-readout">First, the engine stopped counting pools that pair a token with another small token, such as new launches quoted in it. Selling into those buys that other token, not dollars. Second, Orca, Raydium CLMM and Meteora DLMM pools are now read from their live ticks and bins, and PumpSwap pools from their live reserves and fee tier, and the sale is simulated on them instead of assuming an even spread of liquidity and one fee.</p>
           <div className="table-pair">
             {steps.exitPairs ? <StepTable title="Only SOL and dollar pools count" step={steps.exitPairs} /> : null}
-            {steps.onchain ? <StepTable title="Pools read onchain, against the step before" step={steps.onchain} /> : null}
+            {steps.onchain ? <StepTable title="Pools read onchain, against the constant product curve" step={steps.onchain} /> : null}
           </div>
         </section>
       ) : null}
