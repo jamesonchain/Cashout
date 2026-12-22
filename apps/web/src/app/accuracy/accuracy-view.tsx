@@ -71,6 +71,8 @@ function StepTable({ title, step }: { title: string; step: ModelComparison }) {
 }
 
 export function AccuracyView({ data, current = null, steps = { exitPairs: null, onchain: null } }: { data: AccuracyData; current?: BreakdownData | null; steps?: Steps }) {
+  // The headline is the live model when it has samples; every model's figure stays beside it.
+  const headline = data.live_model && data.live_model.count > 0 ? data.live_model : { count: data.samples, median_abs_error_bps: data.median_abs_error_bps, p90_abs_error_bps: data.p90_abs_error_bps };
   const runs = useMemo(() => groupRuns(data.samples_detail), [data.samples_detail]);
   const bins = useMemo(() => binByTime(data.samples_detail, 5), [data.samples_detail]);
   const days = useMemo(() => new Set(data.samples_detail.map((sample) => utcDay(parseTime(sample.quote_at)))).size, [data.samples_detail]);
@@ -94,15 +96,15 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
     <main className="accuracy-page">
       <header className="accuracy-header">
         <p className="eyebrow">Accuracy</p>
-        <h1>Half our estimates land within {bpsInWords(data.median_abs_error_bps)} of a real Jupiter quote.</h1>
-        <p className="lede">Nine in ten land within {bpsInWords(data.p90_abs_error_bps)}. The other one in ten misses by more, mostly on large sales of thin tokens. Every miss is below.</p>
+        <h1>Half our estimates land within {bpsInWords(headline.median_abs_error_bps)} of a real Jupiter quote.</h1>
+        <p className="lede">Nine in ten land within {bpsInWords(headline.p90_abs_error_bps)}. The other one in ten misses by more, mostly on large sales of thin tokens. Every miss is below.</p>
       </header>
 
       <p className="data-sources">Quote data: Jupiter quotes, requested by Cashout at the moment of each prediction. Predictions: the Cashout engine on CoinGecko pool data.</p>
 
       <section className="score-row" aria-label="Headline numbers">
-        <div><span className="field-label">Median error</span><strong className="num">{Math.round(data.median_abs_error_bps)}<small className="unit">bps</small></strong></div>
-        <div><span className="field-label">P90 error</span><strong className="num">{Math.round(data.p90_abs_error_bps)}<small className="unit">bps</small></strong></div>
+        <div><span className="field-label">Median error, live model</span><strong className="num">{Math.round(headline.median_abs_error_bps)}<small className="unit">bps</small></strong><small>{headline.count.toLocaleString("en-US")} samples</small></div>
+        <div><span className="field-label">P90 error, live model</span><strong className="num">{Math.round(headline.p90_abs_error_bps)}<small className="unit">bps</small></strong><small>All models: median {Math.round(data.median_abs_error_bps)}, p90 {Math.round(data.p90_abs_error_bps)} bps</small></div>
         <div><span className="field-label">Accepted samples</span><strong className="num">{data.samples.toLocaleString("en-US")}</strong><small>{tokens} tokens</small></div>
         <div><span className="field-label">Last run</span><strong className="timer">{lastRun ? <LiveTimer at={lastRun} /> : "Never"}</strong><small>{data.period_start && data.period_end ? `Covers ${data.period_start.slice(0, 16)} to ${data.period_end.slice(0, 16)} UTC` : "No period yet"}</small></div>
       </section>

@@ -21,11 +21,12 @@ export type TradesData = { mint: string; pool_address: string; trades: Trade[]; 
 
 export type AccuracySample = { mint: string; symbol: string | null; size_usd: number; predicted_exit_usd: number; quoted_exit_usd: number; error_bps: number; dex: string; quote_at: string };
 export type Metric = { count: number; median_abs_error_bps: number; p90_abs_error_bps: number };
-export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number; rejection_reasons: Record<string, number> };
+export type AccuracyData = { samples: number; median_abs_error_bps: number; p90_abs_error_bps: number; by_size_bucket: Record<string, Metric>; by_dex: Record<string, Metric>; last_run_at: string | null; period_start: string | null; period_end: string | null; samples_detail: AccuracySample[]; worst_samples: AccuracySample[]; latest_samples: AccuracySample[]; rejected_samples: number; rejection_reasons: Record<string, number>; live_model?: { model: string; count: number; median_abs_error_bps: number; p90_abs_error_bps: number } };
 
 export type ComparedMetric = { current: Metric; baseline: Metric };
 export type ModelComparison = { samples: number; current: Metric; baseline: Metric; by_size_bucket: Record<string, ComparedMetric> };
-export type BreakdownData = { samples: number; overall: Metric; by_dex: Record<string, Metric>; by_pool_type: Record<string, Metric>; by_size_bucket: Record<string, Metric>; model_comparison: ModelComparison | null };
+export type ScoreGroup = { samples: number; enough_data: boolean; median_abs_error_bps: number | null; p90_abs_error_bps: number | null };
+export type BreakdownData = { scoreboard?: { by_venue: [string, ScoreGroup][]; by_size_range: [string, ScoreGroup][] }; samples: number; overall: Metric; by_dex: Record<string, Metric>; by_pool_type: Record<string, Metric>; by_size_bucket: Record<string, Metric>; model_comparison: ModelComparison | null };
 
 export type DiscoveryToken = { mint: string; symbol: string; name: string };
 
