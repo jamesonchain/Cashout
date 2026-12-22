@@ -41,18 +41,37 @@ Stablecoins and SOL carry no haircut by rule. Unpriced tokens are listed, never 
 
 ## Accuracy, real numbers
 
-Every estimate is checked against a real Jupiter quote taken within 15 seconds of the snapshot it used, at five sale sizes from 100 to 100,000 USD. Each sample also stores the previous model's estimate, so every change is scored on the same quotes.
+Every estimate is checked against a real Jupiter quote taken within 15 seconds of the snapshot it used. Calibration runs every 30 minutes at sale sizes from 100 to 100,000 USD. Each sample also stores the constant product model's estimate, so changes are scored on the same quotes.
 
-Numbers from the production API (`/v1/accuracy` and `/v1/accuracy/breakdown?model=...`), taken 19 Dec 2026 at 21:50 UTC:
+Numbers from the production API (`/v1/accuracy` and `/v1/accuracy/breakdown`), taken 22 Dec 2026 at 01:44 UTC.
+
+**Live model (v4): median 34 bps, p90 463 bps, on 21,065 samples.** On the same quotes the constant product model (v2) scored 74 and 740 bps.
 
 | Model | What it adds | Samples | Median | p90 |
 |---|---|---|---|---|
 | v2 | counts only pools that pay out SOL, USDC or USDT | 1,181 | 80 bps | 738 bps |
 | v3 | Orca Whirlpool, Raydium CLMM and Meteora DLMM simulated on live ticks and bins | 703 | 55 bps | 532 bps |
-| v4 | PumpSwap simulated on live reserves and its market cap fee tier | 1,261 | 32 bps | 453 bps |
-| All models | every accepted sample since 5 Dec 2026 | 4,020 | 52 bps | 782 bps |
+| v4, live | PumpSwap simulated on live reserves and its market cap fee tier | 21,065 | 34 bps | 463 bps |
+| All models | every accepted sample since 5 Dec 2026 | 23,829 | 36 bps | 539 bps |
 
-On the same 1,261 quotes, the constant product model (v2) scored a median of 69 bps and a p90 of 669 bps, against 32 and 453 bps for v4. The live scoreboard, error by size and pool, and the worst samples are at `/accuracy`.
+Live model by venue of the main pool and by sale size (groups under 20 samples show their count only):
+
+| Venue | Samples | Median | p90 |
+|---|---|---|---|
+| PumpSwap | 13,352 | 37 bps | 490 bps |
+| Meteora DLMM | 773 | 9,585 bps | 10,000 bps |
+| Orca | 0 | not enough data | |
+| Raydium CLMM | 0 | not enough data | |
+| Other (mostly Raydium AMM) | 6,940 | 28 bps | 58 bps |
+
+| Sale size | Samples | Median | p90 |
+|---|---|---|---|
+| Under $100 | 0 | not enough data | |
+| $100 to $1k | 4,433 | 20 bps | 83 bps |
+| $1k to $10k | 8,866 | 33 bps | 288 bps |
+| Over $10k | 7,766 | 53 bps | 979 bps |
+
+The Meteora DLMM row is a known miss. Those tokens' SOL and dollar DLMM pools hold almost no liquidity, and Jupiter exits through another liquid token (for example a tokenized stock) in two hops, which the model does not follow yet. The live scoreboard is at `/accuracy`.
 
 ## What changed in Phase 2
 
