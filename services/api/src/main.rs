@@ -169,6 +169,9 @@ struct ExitResponse {
     holder_distribution: Option<HolderDistributionResponse>,
     /// Pools listed with a reserve but read as empty onchain, and why; they count as no depth.
     dropped_pools: Vec<DroppedPool>,
+    /// Whether the sale reaches dollars directly, through another token, or both.
+    exit_route: ExitRoute,
+    two_hop_route: Option<TwoHopRoute>,
 }
 #[derive(Debug, Clone, Serialize)]
 struct WalletTokenResponse {
@@ -445,6 +448,139 @@ async fn onchain_curves(
     found_pools
 }
 
+/// How a payslip's sale reaches dollars.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ExitRoute {
+    /// Only pools that pay out SOL, USDC or USDT.
+    Direct,
+    /// Only through another token: token to that token, then that token to SOL or dollars.
+    TwoHop,
+    /// Both; the router splits the sale between them.
+    DirectAndTwoHop,
+}
+
+/// The two hop route a payslip used, when it used one.
+#[derive(Debug, Clone, Serialize)]
+struct TwoHopRoute {
+    via_mint: String,
+    first_pool: String,
+    second_pool: String,
+}
+
+/// A two hop exit for `mint`: its deepest supported pool into another token, then that token's
+/// deepest supported pool into SOL, USDC or USDT, simulated on both pools' accounts. Tried when
+/// that other pool is deeper than all the direct exit pools together.
+async fn two_hop_exit(
+    state: &AppState,
+    mint: &str,
+    decimals: u8,
+    spot: f64,
+    pools: &[cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>],
+    direct_depth_usd: f64,
+) -> Option<(PoolSnapshot, TwoHopRoute)> {
+    let supported = |pool: &cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>| {
+        let dex = pool
+            .relationships
+            .as_ref()
+            .and_then(|value| value.dex_id())
+            .unwrap_or_default();
+        pool_accounts::ONCHAIN_DEX_IDS.contains(&dex)
+    };
+    let other_side = |pool: &cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>,
+                      own: &str|
+     -> Option<(String, Option<String>)> {
+        let relationships = pool.relationships.as_ref()?;
+        let (base, quote) = (relationships.base_mint()?, relationships.quote_mint()?);
+        if base == own {
+            Some((
+                quote.to_owned(),
+                pool.attributes.quote_token_price_usd.clone(),
+            ))
+        } else if quote == own {
+            Some((
+                base.to_owned(),
+                pool.attributes.base_token_price_usd.clone(),
+            ))
+        } else {
+            None
+        }
+    };
+    let (first, middle, first_reserve) = pools
+        .iter()
+        .filter(|pool| !is_exit_pool(mint, pool) && supported(pool))
+        .filter_map(|pool| {
+            let (middle, _) = other_side(pool, mint)?;
+            let reserve = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
+            (middle != mint).then_some((pool, middle, reserve))
+        })
+        .max_by(|left, right| left.2.total_cmp(&right.2))?;
+    if first_reserve <= direct_depth_usd {
+        return None;
+    }
+    let middle_pools = state.coingecko.top_pools("solana", &middle).await.ok()?;
+    let (second, exit_mint, exit_price) = middle_pools
+        .data
+        .iter()
+        .filter(|pool| is_exit_pool(&middle, pool) && supported(pool))
+        .filter_map(|pool| {
+            let (exit, price) = other_side(pool, &middle)?;
+            Some((
+                pool,
+                exit,
+                parse_number(price.as_deref())?,
+                parse_number(pool.attributes.reserve_in_usd.as_deref())?,
+            ))
+        })
+        .max_by(|left, right| left.3.total_cmp(&right.3))
+        .map(|(pool, exit, price, _)| (pool, exit, price))?;
+    let now = chrono::Utc::now().timestamp();
+    let result = pool_accounts::two_hop_curve(
+        &state.pool_loader,
+        mint,
+        decimals,
+        spot,
+        pool_accounts::Hop {
+            address: &first.attributes.address,
+            receive_mint: &middle,
+        },
+        pool_accounts::Hop {
+            address: &second.attributes.address,
+            receive_mint: &exit_mint,
+        },
+        exit_price,
+        now,
+    )
+    .await;
+    match result {
+        Ok((curve, fee_bps)) => Some((
+            PoolSnapshot {
+                reserve_usd: first_reserve,
+                fee_bps,
+                effective_depth_factor: 1.0,
+                volume_24h_usd: parse_number(
+                    first
+                        .attributes
+                        .volume_usd
+                        .as_ref()
+                        .and_then(|value| value.h24.as_deref()),
+                )
+                .unwrap_or(0.0),
+                exit_curve: Some(Arc::new(curve)),
+            },
+            TwoHopRoute {
+                via_mint: middle,
+                first_pool: first.attributes.address.clone(),
+                second_pool: second.attributes.address.clone(),
+            },
+        )),
+        Err(error) => {
+            tracing::info!(%mint, %error, "two hop exit not used");
+            None
+        }
+    }
+}
+
 /// Simulated curves by pool address, and the pools read as empty, which count as no depth.
 #[derive(Default)]
 struct OnchainPools {
@@ -599,7 +735,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         .into_iter()
         .filter(|pool| !curves.is_dropped(&pool.address))
         .collect();
-    let snapshots = pool_facts
+    let mut snapshots = pool_facts
         .iter()
         .map(|pool| {
             let simulated = curves.curves.get(&pool.address);
@@ -612,6 +748,25 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
             }
         })
         .collect::<Vec<_>>();
+    let direct_depth: f64 = snapshots.iter().map(|pool| pool.reserve_usd).sum();
+    let two_hop = two_hop_exit(
+        state,
+        mint,
+        token.data.attributes.decimals,
+        spot,
+        &pools.data,
+        direct_depth,
+    )
+    .await;
+    let exit_route = match (snapshots.is_empty(), two_hop.is_some()) {
+        (_, false) => ExitRoute::Direct,
+        (true, true) => ExitRoute::TwoHop,
+        (false, true) => ExitRoute::DirectAndTwoHop,
+    };
+    let two_hop_route = two_hop.map(|(snapshot, route)| {
+        snapshots.push(snapshot);
+        route
+    });
     if snapshots.is_empty() {
         return Err(ApiError::bad_request(
             "no_pool_depth",
@@ -718,6 +873,8 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         top_10_holder_share,
         holder_distribution,
         dropped_pools: curves.dropped,
+        exit_route,
+        two_hop_route,
     })
 }
 

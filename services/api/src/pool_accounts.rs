@@ -114,6 +114,64 @@ pub async fn dollar_curve<C: AccountCache>(
     Ok((found.curve, found.fee_bps))
 }
 
+/// One hop of a two hop exit: the pool and the token it pays out.
+pub struct Hop<'a> {
+    pub address: &'a str,
+    pub receive_mint: &'a str,
+}
+
+/// A two hop exit curve in dollars and its combined fee in basis points. Raw amounts pass from
+/// the first hop to the second, so only the exit asset needs a price.
+#[allow(clippy::too_many_arguments)]
+pub async fn two_hop_curve<C: AccountCache>(
+    loader: &RpcLoader<C>,
+    mint: &str,
+    decimals: u8,
+    price_usd: f64,
+    first: Hop<'_>,
+    second: Hop<'_>,
+    exit_price_usd: f64,
+    now: i64,
+) -> Result<(Vec<(f64, f64)>, f64), CurveError> {
+    let key = |text: &str, what: &str| {
+        Pubkey::from_str(text)
+            .map_err(|_| CurveError::Failed(format!("{what} is not a public key")))
+    };
+    let exit_decimals = cashout_engine::pairs::exit_asset_decimals(second.receive_mint)
+        .ok_or_else(|| {
+            CurveError::Failed("second hop does not pay out SOL or a dollar stablecoin".to_owned())
+        })?;
+    let (first_pool, second_pool) = (
+        key(first.address, "first pool")?,
+        key(second.address, "second pool")?,
+    );
+    let (sold, middle, received) = (
+        key(mint, "mint")?.to_bytes(),
+        key(first.receive_mint, "middle mint")?,
+        key(second.receive_mint, "exit mint")?.to_bytes(),
+    );
+    let load = loader.two_hop_curve(
+        &first_pool,
+        &second_pool,
+        Leg {
+            mint: &sold,
+            decimals,
+            price_usd,
+        },
+        &middle,
+        Leg {
+            mint: &received,
+            decimals: exit_decimals,
+            price_usd: exit_price_usd,
+        },
+        now,
+    );
+    let found = tokio::time::timeout(LOAD_TIMEOUT, load)
+        .await
+        .map_err(|_| CurveError::Failed("timed out".to_owned()))??;
+    Ok((found.curve, found.fee_bps))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
