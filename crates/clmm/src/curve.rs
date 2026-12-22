@@ -44,6 +44,21 @@ pub fn usd_exit_curve(
     Some(curve)
 }
 
+/// A pool that pays back less than this share of the smallest sample sale has no usable depth
+/// at the current price, whatever reserve an index reports for it.
+pub const EMPTY_POOL_RATIO: f64 = 0.5;
+
+/// Why a simulated pool counts as empty, or None when it has usable depth.
+pub fn empty_reason(curve: &[(f64, f64)]) -> Option<String> {
+    match curve.first() {
+        None => Some("the simulation returned no points".to_owned()),
+        Some(&(size, received)) if received < size * EMPTY_POOL_RATIO => Some(format!(
+            "pays {received:.2} dollars for a {size:.0} dollar sale, so it holds no usable liquidity near the price"
+        )),
+        Some(_) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,5 +126,14 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn pools_that_pay_back_less_than_half_are_empty() {
+        assert_eq!(empty_reason(&[(10.0, 9.9), (100.0, 98.0)]), None);
+        let reason = empty_reason(&[(10.0, 0.0), (100.0, 0.0)]).expect("empty");
+        assert!(reason.contains("no usable liquidity"));
+        assert!(empty_reason(&[(10.0, 4.99)]).is_some());
+        assert!(empty_reason(&[]).is_some());
     }
 }
