@@ -669,3 +669,19 @@ Needs James:
 - The devnet program still runs the old checks; upgrading it needs the upgrade authority, devnet only.
 - A mainnet deploy at the current program id needs the lost program keypair, or a decision on a new id.
 - The Squads multisig members.
+
+## Devnet upgrade, 2026-12-22
+
+- **CI:** the run on `d7181e4` passed: rust, security and web.
+- **Upgrade:**
+  - `depth_registry` on devnet (`4ySwidNifs2gXY8aCj3K4Qn21f6MiZRxd6pBLEC2fjzZ`) was upgraded to the build of `d7181e4` with the devnet upgrade authority `3mKhPedngVXxE6t9Gox6xgkigu2w2WutqVVKSd7kRpeH`.
+  - Signature: `nsU1HYSdexdN1t6jAYr2vHbfQZHwjPYMxwFeJKwMxCXNwzvaMjB6Np8o5bNnQ9kKj4LEXU3PiHNfR2oju2SoUXM`, slot 535,712,616, block time 02:26:01 UTC.
+  - Build: devnet mode (strict-mint off), platform tools v1.57, SBPF v3, 199,664 bytes, sha256 starting `1c6dbce3900d87ae`. A dump of the deployed program has the same hash.
+  - The authority is unchanged. The authority wallet's devnet balance went from 2.880780 to 2.882906 SOL: the smaller program data refunded rent beyond the fees.
+- **Keeper after the upgrade:**
+  - The 02:29:51 UTC cycle tracked 51 tokens, wrote 2 that changed, skipped 49 unchanged ones, and had 0 failures.
+  - All 51 tokens' latest attempts are confirmed, and all 51 TokenDepth accounts decode.
+  - Every stored `updated_unix` is positive and not in the future, so the next write for each passes `OlderTimestamp` (6010) and `InvalidTimestamp` (6011).
+  - Last 7 days: 16,651 confirmed, 0 failed.
+- **Error names:** the keeper now records rejected updates with the program error name, for example `OlderTimestamp, 6010`. The SDK IDL already lists both new codes, and the SDK has no separate error map.
+- **Push gate:** `scripts/pre-push-check.sh` runs format, clippy, every test, the strict mint check and gitleaks. `.githooks/pre-push` runs it before every push; enable it with `git config core.hooksPath .githooks`. Any failure stops the push: a deliberately failing test made the hook exit 101, and an unformatted commit was refused.
