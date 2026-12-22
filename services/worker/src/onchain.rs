@@ -3,7 +3,7 @@
 use crate::cg::{PoolResource, parse_usd};
 use crate::ingest::ResponseCache;
 use cashout_clmm::curve::Leg;
-use cashout_clmm::rpc::{AccountCache, RpcLoader};
+use cashout_clmm::rpc::{AccountCache, CurveError, RpcLoader};
 use solana_sdk::pubkey::Pubkey;
 use std::str::FromStr;
 
@@ -38,13 +38,14 @@ pub async fn exit_curve<C: AccountCache>(
     decimals: u8,
     price_usd: f64,
     now: i64,
-) -> Result<OnchainCurve, String> {
+) -> Result<OnchainCurve, CurveError> {
     let address = pool
         .attributes
         .address
         .as_deref()
-        .ok_or("pool has no address")?;
-    let key = Pubkey::from_str(address).map_err(|_| "pool address is not a public key")?;
+        .ok_or_else(|| CurveError::Failed("pool has no address".to_owned()))?;
+    let key = Pubkey::from_str(address)
+        .map_err(|_| CurveError::Failed("pool address is not a public key".to_owned()))?;
     let (other, other_price) = match (pool.base_mint(), pool.quote_mint()) {
         (Some(base), Some(quote)) if base == mint => {
             (quote, pool.attributes.quote_token_price_usd.as_deref())
@@ -52,18 +53,19 @@ pub async fn exit_curve<C: AccountCache>(
         (Some(base), Some(quote)) if quote == mint => {
             (base, pool.attributes.base_token_price_usd.as_deref())
         }
-        _ => return Err("pool pairing is unknown".to_owned()),
+        _ => return Err(CurveError::Failed("pool pairing is unknown".to_owned())),
     };
-    let other_decimals = cashout_engine::pairs::exit_asset_decimals(other)
-        .ok_or("pool is not paired with SOL or a dollar stablecoin")?;
+    let other_decimals = cashout_engine::pairs::exit_asset_decimals(other).ok_or_else(|| {
+        CurveError::Failed("pool is not paired with SOL or a dollar stablecoin".to_owned())
+    })?;
     let other_price = parse_usd(other_price)
         .filter(|price| *price > 0.0)
-        .ok_or("pool has no price for the other token")?;
+        .ok_or_else(|| CurveError::Failed("pool has no price for the other token".to_owned()))?;
     let sold = Pubkey::from_str(mint)
-        .map_err(|_| "mint is not a public key")?
+        .map_err(|_| CurveError::Failed("mint is not a public key".to_owned()))?
         .to_bytes();
     let received = Pubkey::from_str(other)
-        .map_err(|_| "pair mint is not a public key")?
+        .map_err(|_| CurveError::Failed("pair mint is not a public key".to_owned()))?
         .to_bytes();
     let found = loader
         .dollar_curve(
@@ -158,6 +160,37 @@ mod tests {
         assert!(received > 9.9 && received < 10.0, "{received}");
         assert!((result.fee_bps - 4.0).abs() < 1e-9);
         assert!(result.curve.windows(2).all(|pair| pair[1].1 >= pair[0].1));
+    }
+
+    #[tokio::test]
+    async fn a_pair_with_no_bins_near_the_price_is_empty() {
+        let json = fixture();
+        let owner = json["program"].as_str().expect("program");
+        let pair = serde_json::json!({"owner": owner, "data": [json["pair_data"], "base64"]});
+        // The pair exists but none of its bin arrays do, so nothing can be sold into it.
+        let arrays = json["bin_arrays"]
+            .as_array()
+            .expect("arrays")
+            .iter()
+            .map(|_| serde_json::Value::Null)
+            .collect();
+        let url = scripted_server(vec![rpc_reply(vec![pair]), rpc_reply(arrays)]).await;
+        let loader = RpcLoader::new(
+            reqwest::Client::new(),
+            url.replace("/quote", ""),
+            SharedCache(MemoryCache::default()),
+            ACCOUNT_TTL_SECONDS,
+        );
+        let result = exit_curve(
+            &loader,
+            &pool(SOL, USDC),
+            SOL,
+            9,
+            55.35,
+            json["block_time"].as_i64().expect("time"),
+        )
+        .await;
+        assert!(matches!(result, Err(CurveError::Empty(_))), "{result:?}");
     }
 
     #[tokio::test]

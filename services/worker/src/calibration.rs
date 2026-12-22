@@ -187,24 +187,39 @@ async fn with_onchain_curves<A: AccountCache>(
                 crate::onchain::exit_curve(loader, pool, mint, decimals, price, now),
             )
             .await
-            .unwrap_or_else(|_| Err("timed out".to_owned()))
+            .unwrap_or_else(|_| {
+                Err(cashout_clmm::rpc::CurveError::Failed(
+                    "timed out".to_owned(),
+                ))
+            })
         }
     });
     let results = futures_util::future::join_all(loads).await;
+    let mut dropped = Vec::new();
     for (index, result) in chosen.into_iter().zip(results) {
         let (pool, snapshot) = &mut ranked[index];
+        let address = pool.attributes.address.as_deref().unwrap_or("unknown");
         match result {
             Ok(found) => {
                 snapshot.exit_curve = Some(std::sync::Arc::new(found.curve));
                 snapshot.fee_bps = found.fee_bps;
             }
+            // A pool whose accounts hold no usable depth counts as none, whatever CoinGecko lists.
+            Err(cashout_clmm::rpc::CurveError::Empty(reason)) => {
+                eprintln!("calibration: dropped pool {address}: {reason}");
+                dropped.push(index);
+            }
             Err(error) => eprintln!(
-                "calibration: onchain model for pool {} failed: {error}; using constant product",
-                pool.attributes.address.as_deref().unwrap_or("unknown")
+                "calibration: onchain model for pool {address} failed: {error}; using constant product"
             ),
         }
     }
-    ranked.into_iter().map(|(_, snapshot)| snapshot).collect()
+    ranked
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| !dropped.contains(index))
+        .map(|(_, (_, snapshot))| snapshot)
+        .collect()
 }
 
 /// The pool holding the most liquidity: its address and CoinGecko DEX id.
