@@ -89,7 +89,11 @@ describe("guarded_vault", () => {
   });
 
   it("refuses stale depth", async () => {
-    await writeDepth(mint, 500, (await chainNow()) - 7_200);
-    await expectRejected(() => deposit(mint, tokens(1)), "StaleDepth");
+    // Depth goes stale when nobody refreshes it. The registry refuses to move a record back in
+    // time, so the stale record belongs to a mint whose only update is two hours old.
+    const quiet = await createMint();
+    await writeDepth(quiet, 500, (await chainNow()) - 7_200);
+    await vaultProgram.methods.initializeVault(new anchor.BN(3600)).accounts({ vault: vaultFor(quiet), mint: quiet, authority, systemProgram: system }).rpc();
+    await expectRejected(() => deposit(quiet, tokens(1)), "StaleDepth");
   });
 });
