@@ -595,3 +595,28 @@ Left:
 - Limit orders in Raydium CLMM and Meteora DLMM are not modelled, so those estimates err low.
 - The Raydium dynamic fee is taken at swap start.
 - `/v1/accuracy` returns every sample in `samples_detail` (up to 10,000 rows, about 826 KB at 3,561 samples). The web fetch now has 25 s, but the response keeps growing.
+
+## Phase 2 close, 2026-12-22
+
+- v4-onchain-pools is the live model for token payslips, the exit simulator and now wallet payslips. v2 and v3 remain in the data for comparison only.
+- `/v1/accuracy` reports `live_model` beside the all models figures, and scores every accepted sample. It used to read only the latest 10,000.
+- `/v1/accuracy/breakdown` adds a scoreboard by venue (Orca, Raydium CLMM, Meteora DLMM, PumpSwap, Other) and size range. Groups under 20 samples carry no median or p90.
+
+Live numbers at 01:44 UTC on 22 Dec 2026:
+
+| Scope | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| v4 | 21,065 | 34 | 463 |
+| v2 on the same quotes | 21,065 | 74 | 740 |
+| All models | 23,829 | 36 | 539 |
+
+Health check, 22 Dec 2026:
+- **Keeper:** state ok, not stale, last cycle 01:39 UTC with 0 failed, 2.88 SOL. All 51 tokens' latest attempts are confirmed. The full attempt history for the last 7 days is not exposed by the API, so earlier failed attempts were not counted.
+- **Calibration:** runs on Railway every 30 minutes. There were 53 runs in the last 2 days, 28 to 30 minutes apart.
+- **Dependencies and secrets:** `pnpm audit` reports no known vulnerabilities, and gitleaks finds no leaks across the full history. CI is green.
+
+Big items left:
+- **Two hop exits.** Tokens whose only SOL or dollar pools are near empty DLMM pools are estimated near zero (773 samples, median 9,585 bps), because Jupiter exits them through another liquid token.
+- **CoinGecko `meteora` covers more than DLMM.** The id also includes Meteora DAMM v1 pools (program `Eo7Wj...`). Those fall back to the constant product curve.
+- **Wallet payslip speed.** Wallet valuation now loads pool accounts too, which can lengthen wallet payslips, within each holding's 5 s budget.
+- **Unchanged from the last pass:** limit orders are not modelled, and `samples_detail` returns every sample, so the response keeps growing.
