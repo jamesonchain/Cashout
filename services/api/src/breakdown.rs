@@ -121,9 +121,10 @@ pub fn venue_group(main_pool_dex: Option<&str>, route_label: &str) -> &'static s
     }
 }
 
-/// Size ranges in dollars, lower bound included.
+/// Size ranges in dollars, upper bound included, so the 100, 1,000 and 10,000 dollar calibration
+/// sizes each fall in the range they name.
 pub const SIZE_RANGES: [(&str, f64, f64); 4] = [
-    ("Under $100", 0.0, 100.0),
+    ("Up to $100", 0.0, 100.0),
     ("$100 to $1k", 100.0, 1_000.0),
     ("$1k to $10k", 1_000.0, 10_000.0),
     ("Over $10k", 10_000.0, f64::INFINITY),
@@ -132,8 +133,8 @@ pub const SIZE_RANGES: [(&str, f64, f64); 4] = [
 pub fn size_range(size_usd: f64) -> &'static str {
     SIZE_RANGES
         .iter()
-        .find(|(_, low, high)| size_usd >= *low && size_usd < *high)
-        .map_or("Over $10k", |(label, _, _)| label)
+        .find(|(_, low, high)| size_usd > *low && size_usd <= *high)
+        .map_or("Up to $100", |(label, _, _)| label)
 }
 
 /// Every venue and size range, in a fixed order, including empty ones.
@@ -393,12 +394,14 @@ mod tests {
                 .expect("size")
                 .1
         };
-        assert_eq!(size("$100 to $1k").samples, 23);
+        assert_eq!(size("Up to $100").samples, 23);
         assert_eq!(size("Over $10k").samples, 3);
         assert!(!size("Over $10k").enough_data);
-        assert_eq!(size("Under $100").samples, 0);
-        assert_eq!(size_range(99.99), "Under $100");
-        assert_eq!(size_range(1_000.0), "$1k to $10k");
+        assert_eq!(size("$100 to $1k").samples, 0);
+        assert_eq!(size_range(100.0), "Up to $100");
+        assert_eq!(size_range(100.01), "$100 to $1k");
+        assert_eq!(size_range(10_000.0), "$1k to $10k");
+        assert_eq!(size_range(1_000.0), "$100 to $1k");
     }
 
     #[test]
