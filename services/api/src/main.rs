@@ -167,6 +167,8 @@ struct ExitResponse {
     holder_count: Option<u64>,
     top_10_holder_share: Option<f64>,
     holder_distribution: Option<HolderDistributionResponse>,
+    /// Pools listed with a reserve but read as empty onchain, and why; they count as no depth.
+    dropped_pools: Vec<DroppedPool>,
 }
 #[derive(Debug, Clone, Serialize)]
 struct WalletTokenResponse {
@@ -373,7 +375,7 @@ async fn onchain_curves(
     decimals: u8,
     spot: f64,
     pools: &[&cashout_coingecko::Resource<cashout_coingecko::PoolAttributes>],
-) -> HashMap<String, (Vec<(f64, f64)>, f64)> {
+) -> OnchainPools {
     let mut ranked: Vec<_> = pools
         .iter()
         .filter(|pool| {
@@ -422,18 +424,45 @@ async fn onchain_curves(
                 )
             })
         });
-    let mut curves = HashMap::new();
+    let mut found_pools = OnchainPools::default();
     for (address, result) in futures_util::future::join_all(loads).await {
         match result {
             Ok(found) => {
-                curves.insert(address, found);
+                found_pools.curves.insert(address, found);
+            }
+            Err(cashout_clmm::rpc::CurveError::Empty(reason)) => {
+                tracing::info!(pool = %address, %reason, "dropped an empty pool");
+                found_pools.dropped.push(DroppedPool {
+                    pool_address: address,
+                    reason,
+                });
             }
             Err(error) => {
                 tracing::warn!(pool = %address, %error, "onchain pool model failed; using constant product")
             }
         }
     }
-    curves
+    found_pools
+}
+
+/// Simulated curves by pool address, and the pools read as empty, which count as no depth.
+#[derive(Default)]
+struct OnchainPools {
+    curves: HashMap<String, (Vec<(f64, f64)>, f64)>,
+    dropped: Vec<DroppedPool>,
+}
+
+impl OnchainPools {
+    fn is_dropped(&self, address: &str) -> bool {
+        self.dropped.iter().any(|pool| pool.pool_address == address)
+    }
+}
+
+/// A pool CoinGecko lists with a reserve, left out because its live accounts hold no usable depth.
+#[derive(Debug, Clone, Serialize)]
+struct DroppedPool {
+    pool_address: String,
+    reason: String,
 }
 
 /// True when selling `mint` into this pool pays out SOL, USDC or USDT. Pools without pairing
@@ -566,10 +595,14 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         &exit_resources,
     )
     .await;
+    let pool_facts: Vec<_> = pool_facts
+        .into_iter()
+        .filter(|pool| !curves.is_dropped(&pool.address))
+        .collect();
     let snapshots = pool_facts
         .iter()
         .map(|pool| {
-            let simulated = curves.get(&pool.address);
+            let simulated = curves.curves.get(&pool.address);
             PoolSnapshot {
                 reserve_usd: pool.liquidity_usd,
                 fee_bps: simulated.map_or(30.0, |(_, fee)| *fee),
@@ -684,6 +717,7 @@ async fn build_exit(state: &AppState, mint: &str, size: f64) -> Result<ExitRespo
         holder_count,
         top_10_holder_share,
         holder_distribution,
+        dropped_pools: curves.dropped,
     })
 }
 
@@ -1018,9 +1052,10 @@ async fn wallet_exit(
     let curves = onchain_curves(state, mint, decimals, spot, &exits).await;
     let snapshots = exits
         .iter()
+        .filter(|pool| !curves.is_dropped(&pool.attributes.address))
         .filter_map(|pool| {
             let reserve = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
-            let simulated = curves.get(&pool.attributes.address);
+            let simulated = curves.curves.get(&pool.attributes.address);
             Some(PoolSnapshot {
                 reserve_usd: reserve,
                 fee_bps: simulated.map_or(30.0, |(_, fee)| *fee),
