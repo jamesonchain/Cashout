@@ -259,6 +259,57 @@ impl<C: AccountCache> RpcLoader<C> {
             fee_bps: model.fee_rate() * 10_000.0,
         })
     }
+
+    /// Two hop exit: sells `sold` into `first` for the token `middle`, then all of that into
+    /// `second` for `received`.
+    pub async fn two_hop_curve(
+        &self,
+        first: &Pubkey,
+        second: &Pubkey,
+        sold: crate::curve::Leg<'_>,
+        middle: &Pubkey,
+        received: crate::curve::Leg<'_>,
+        now: i64,
+    ) -> Result<DollarCurve, CurveError> {
+        let failed = |error: LoadError| CurveError::Failed(error.to_string());
+        let first_model = self.pool_model(first).await.map_err(failed)?;
+        let second_model = self.pool_model(second).await.map_err(failed)?;
+        let curve = crate::curve::two_hop_usd_curve(
+            &first_model,
+            &second_model,
+            sold,
+            &middle.to_bytes(),
+            received,
+            now,
+        )
+        .ok_or_else(|| {
+            CurveError::Failed(
+                "a hop does not trade the expected token, or a price is missing".to_owned(),
+            )
+        })?;
+        if let Some(reason) = crate::curve::empty_reason(&curve) {
+            return Err(CurveError::Empty(reason));
+        }
+        let kept = (1.0 - first_model.fee_rate()) * (1.0 - second_model.fee_rate());
+        Ok(DollarCurve {
+            curve,
+            fee_bps: (1.0 - kept) * 10_000.0,
+        })
+    }
+
+    /// A mint's decimals, read from its account.
+    pub async fn mint_decimals(&self, mint: &Pubkey) -> Result<u8, CurveError> {
+        let account = self
+            .accounts(&[*mint])
+            .await
+            .map_err(|error| CurveError::Failed(error.to_string()))?
+            .pop()
+            .flatten();
+        let account =
+            account.ok_or_else(|| CurveError::Failed("mint account not found".to_owned()))?;
+        crate::pumpswap::mint_decimals(&account.data)
+            .map_err(|error| CurveError::Failed(error.to_string()))
+    }
 }
 
 fn cache_key(key: &Pubkey) -> String {
