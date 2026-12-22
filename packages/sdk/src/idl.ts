@@ -282,6 +282,16 @@ export const IDL = {
       "code": 6009,
       "name": "VersionOverflow",
       "msg": "Depth version overflowed"
+    },
+    {
+      "code": 6010,
+      "name": "OlderTimestamp",
+      "msg": "An older timestamp cannot replace newer depth"
+    },
+    {
+      "code": 6011,
+      "name": "InvalidTimestamp",
+      "msg": "The update timestamp must be after the Unix epoch"
     }
   ],
   "types": [
