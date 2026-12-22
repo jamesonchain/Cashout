@@ -44,6 +44,36 @@ pub fn usd_exit_curve(
     Some(curve)
 }
 
+/// Dollar exit curve for selling `sold` into `first` for an intermediate token, then selling all of
+/// that into `second` for `received`. Points stop where either hop runs past its known depth.
+pub fn two_hop_usd_curve(
+    first: &PoolModel,
+    second: &PoolModel,
+    sold: Leg<'_>,
+    middle_mint: &[u8; 32],
+    received: Leg<'_>,
+    now: i64,
+) -> Option<Vec<(f64, f64)>> {
+    if !(sold.price_usd > 0.0 && received.price_usd > 0.0) {
+        return None;
+    }
+    let sold_scale = 10_f64.powi(i32::from(sold.decimals));
+    let received_scale = 10_f64.powi(i32::from(received.decimals));
+    let mut curve = Vec::new();
+    for size in sample_sizes_usd() {
+        let hop_one = first.sell(sold.mint, size / sold.price_usd * sold_scale, now)?;
+        let hop_two = second.sell(middle_mint, hop_one.amount_out, now)?;
+        curve.push((
+            size,
+            hop_two.amount_out / received_scale * received.price_usd,
+        ));
+        if hop_one.exhausted_known_range || hop_two.exhausted_known_range {
+            break;
+        }
+    }
+    Some(curve)
+}
+
 /// A pool that pays back less than this share of the smallest sample sale has no usable depth
 /// at the current price, whatever reserve an index reports for it.
 pub const EMPTY_POOL_RATIO: f64 = 0.5;
@@ -135,5 +165,70 @@ mod tests {
         assert!(reason.contains("no usable liquidity"));
         assert!(empty_reason(&[(10.0, 4.99)]).is_some());
         assert!(empty_reason(&[]).is_some());
+    }
+
+    #[test]
+    fn two_hops_chain_the_output_of_the_first_into_the_second() {
+        let pool = |liquidity: u128| ConcentratedPool {
+            sqrt_price: 1.0,
+            tick_current: 0,
+            liquidity,
+            fee_rate: 0.01,
+            ticks: vec![],
+            known_range: (-443_636, 443_636),
+        };
+        // Token [1] trades 1:1 for middle [2], which trades 1:1 for SOL-like [3]; deep pools.
+        let first = PoolModel::Ticks {
+            pool: pool(10_u128.pow(18)),
+            mint_a: [1; 32],
+            mint_b: [2; 32],
+        };
+        let second = PoolModel::Ticks {
+            pool: pool(10_u128.pow(18)),
+            mint_a: [2; 32],
+            mint_b: [3; 32],
+        };
+        let curve = two_hop_usd_curve(
+            &first,
+            &second,
+            Leg {
+                mint: &[1; 32],
+                decimals: 6,
+                price_usd: 1.0,
+            },
+            &[2; 32],
+            Leg {
+                mint: &[3; 32],
+                decimals: 6,
+                price_usd: 1.0,
+            },
+            0,
+        )
+        .expect("curve");
+        // Two one percent fees: 10 dollars become about 9.801 dollars.
+        assert!(
+            (curve[0].1 / (10.0 * 0.99 * 0.99) - 1.0).abs() < 1e-6,
+            "{:?}",
+            curve[0]
+        );
+        assert!(
+            two_hop_usd_curve(
+                &first,
+                &second,
+                Leg {
+                    mint: &[9; 32],
+                    decimals: 6,
+                    price_usd: 1.0
+                },
+                &[2; 32],
+                Leg {
+                    mint: &[3; 32],
+                    decimals: 6,
+                    price_usd: 1.0
+                },
+                0
+            )
+            .is_none()
+        );
     }
 }
