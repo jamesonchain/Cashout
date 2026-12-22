@@ -95,13 +95,16 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
   const headline = data.live_model && data.live_model.count > 0 ? data.live_model : { count: data.samples, median_abs_error_bps: data.median_abs_error_bps, p90_abs_error_bps: data.p90_abs_error_bps };
   const runs = useMemo(() => groupRuns(data.samples_detail), [data.samples_detail]);
   const bins = useMemo(() => binByTime(data.samples_detail, 5), [data.samples_detail]);
-  const days = useMemo(() => new Set(data.samples_detail.map((sample) => utcDay(parseTime(sample.quote_at)))).size, [data.samples_detail]);
-  const tokens = useMemo(() => new Set(data.samples_detail.map((sample) => sample.mint)).size, [data.samples_detail]);
+  // samples_detail is the newest page only, so whole-scoreboard counts come from the API.
+  const pageDays = useMemo(() => new Set(data.samples_detail.map((sample) => utcDay(parseTime(sample.quote_at)))).size, [data.samples_detail]);
+  const pageTokens = useMemo(() => new Set(data.samples_detail.map((sample) => sample.mint)).size, [data.samples_detail]);
+  const days = data.day_count ?? pageDays;
+  const tokens = data.token_count ?? pageTokens;
   usePrefetchRoutes(data.worst_samples.map((sample) => `/token/${sample.mint}`));
   const sizeRows: BarRow[] = Object.entries(data.by_size_bucket).sort(([left], [right]) => sizeOrder(left, right)).map(([label, metric]) => ({ label: `${label} sale`, count: metric.count, median: metric.median_abs_error_bps, p90: metric.p90_abs_error_bps }));
   const dexRows: BarRow[] = Object.entries(data.by_dex).sort(([, left], [, right]) => right.count - left.count).map(([label, metric]) => ({ label, count: metric.count, median: metric.median_abs_error_bps, p90: metric.p90_abs_error_bps }));
   const lastRun = data.last_run_at ? parseTime(data.last_run_at) : null;
-  const thin = data.samples < 1000 || runs.length < 7 || days < 7;
+  const thin = data.samples < 1000 || days < 7;
 
   if (!data.samples) {
     return (
@@ -131,12 +134,12 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
 
       {thin ? (
         <p className="thin-note" role="note">
-          This is thin data. {data.samples.toLocaleString("en-US")} samples from {runs.length} {runs.length === 1 ? "run" : "runs"} on {days} {days === 1 ? "day" : "days"}{runs.length > 1 ? ", and the runs share many of the same tokens" : ""}. Read it as an early check, not a track record. {data.rejected_samples ? `${data.rejected_samples} more samples were rejected: ${Object.entries(data.rejection_reasons).map(([reason, count]) => `${count} ${REASONS[reason] ?? reason.replaceAll("_", " ")}`).join("; ")}.` : ""}
+          This is thin data. {data.samples.toLocaleString("en-US")} samples from {tokens} tokens on {days} {days === 1 ? "day" : "days"}, and the runs share many of the same tokens. Read it as an early check, not a track record. {data.rejected_samples ? `${data.rejected_samples} more samples were rejected: ${Object.entries(data.rejection_reasons).map(([reason, count]) => `${count} ${REASONS[reason] ?? reason.replaceAll("_", " ")}`).join("; ")}.` : ""}
         </p>
       ) : null}
 
       <section className="chart-card" aria-labelledby="scatter-title">
-        <div className="chart-head"><h2 id="scatter-title">Prediction against Jupiter quote</h2><span>Log scales. The dashed line is a perfect match.</span></div>
+        <div className="chart-head"><h2 id="scatter-title">Prediction against Jupiter quote</h2><span>The latest {data.samples_detail.length} samples. Log scales; the dashed line is a perfect match.</span></div>
         <ScatterChart samples={data.samples_detail} />
       </section>
 
