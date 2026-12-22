@@ -6,16 +6,19 @@ const API_TIMEOUT_MS = 8_000;
  */
 const SERVER_API_URL = (typeof window === "undefined" ? process.env.API_INTERNAL_URL ?? API_URL : API_URL).replace(/\/$/, "");
 
+/** How a sale reaches dollars: directly, through another token, or both. */
+export type ExitRoute = "direct" | "two_hop" | "direct_and_two_hop";
+
 export type Deductions = { stuck_usd: number; fees_usd: number; price_impact_usd: number };
 
-export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; decimals: number; paper_usd: number; take_home_usd: number; haircut_usd: number; stuck_usd: number; fees_usd: number; price_impact_usd: number; status: "priced" | "unpriced" };
+export type WalletToken = { mint: string; symbol: string | null; name: string | null; amount: number; decimals: number; paper_usd: number; take_home_usd: number; haircut_usd: number; stuck_usd: number; fees_usd: number; price_impact_usd: number; status: "priced" | "unpriced"; exit_route?: ExitRoute };
 export type WalletData = { address: string; paper_total_usd: number; take_home_total_usd: number; deductions: Deductions; dust_count: number; unpriced_count: number; trapped_positions: WalletToken[]; tokens: WalletToken[]; total_positions: number; truncated_count: number; skipped?: { mint: string; symbol: string | null; reason: "timed_out" | "beyond_top_50" }[]; source: string };
 
 export type ExitPoint = { size_usd: number; exit_usd: number; haircut_pct: number; stuck_usd: number; fees_usd: number; price_impact_usd: number };
 export type TokenFlags = { lp_removed_24h_pct: number | null; thin_pool: boolean; single_pool_dependence: boolean; churn: boolean; pool_age_under_3_days: boolean; holder_concentration: boolean | null; mint_authority_active: boolean; freeze_authority_active: boolean; tokenized_stock: boolean };
 export type PoolSummary = { pool_address: string; dex: string; pair: string; liquidity_usd: number; volume_24h_usd: number; depth_share_pct: number; created_at: string | null };
 export type HolderDistribution = { top_10: number | null; rank_11_20: number | null; rank_21_40: number | null; rest: number | null };
-export type ExitData = { mint: string; token_name: string; token_symbol: string; spot_price_usd: number; paper_usd: number; exit_usd: number; haircut_pct: number; deductions: Deductions; max_clean_exit_usd: number; largest_clean_exit_usd: number; total_liquidity_usd: number; curve_min_usd: number; curve_max_usd: number; curve: ExitPoint[]; time_to_exit_hours: number; slow_exit_take_home_usd: number; hourly_slice_usd: number; confidence: number; flags: TokenFlags; pools: PoolSummary[]; holder_count: number | null; top_10_holder_share: number | null; holder_distribution: HolderDistribution | null };
+export type ExitData = { mint: string; token_name: string; token_symbol: string; spot_price_usd: number; paper_usd: number; exit_usd: number; haircut_pct: number; deductions: Deductions; max_clean_exit_usd: number; largest_clean_exit_usd: number; total_liquidity_usd: number; curve_min_usd: number; curve_max_usd: number; curve: ExitPoint[]; time_to_exit_hours: number; slow_exit_take_home_usd: number; hourly_slice_usd: number; confidence: number; flags: TokenFlags; pools: PoolSummary[]; holder_count: number | null; top_10_holder_share: number | null; holder_distribution: HolderDistribution | null; exit_route?: ExitRoute; two_hop_route?: { via_mint: string; first_pool: string; second_pool: string } | null };
 export type Trade = { tx_hash: string; kind: string; volume_usd: number | null; price_usd: number | null; block_timestamp: string };
 export type TradesData = { mint: string; pool_address: string; trades: Trade[]; source: string };
 
