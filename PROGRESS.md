@@ -620,3 +620,52 @@ Big items left:
 - **CoinGecko `meteora` covers more than DLMM.** The id also includes Meteora DAMM v1 pools (program `Eo7Wj...`). Those fall back to the constant product curve.
 - **Wallet payslip speed.** Wallet valuation now loads pool accounts too, which can lengthen wallet payslips, within each holding's 5 s budget.
 - **Unchanged from the last pass:** limit orders are not modelled, and `samples_detail` returns every sample, so the response keeps growing.
+
+## Phase 2 leftovers and Phase 3 code, 2026-12-22
+
+Phase 2 leftovers:
+- **Empty pools are dropped.**
+  - A simulated pool that pays back less than half of a 10 dollar sale counts as no depth, whatever CoinGecko lists.
+  - The API lists each dropped pool and its reason in `dropped_pools`, and calibration logs them.
+- **Two hop exits.**
+  - When a token's deepest supported pool into another token is deeper than all its direct SOL, USDC and USDT pools together, the engine adds that route: token to that token, then that token's deepest supported exit pool, both simulated on their accounts.
+  - Payslips mark it with `exit_route` and `two_hop_route`, and the site shows "Two hop exit".
+  - On XMAS the estimate went from about zero to within 11 bps of Jupiter at 100 dollars and 4 bps at 1,000 dollars.
+- **Accuracy endpoint.**
+  - Size ranges include their upper edge.
+  - `samples_detail` comes in pages (200 by default, cursor `before`), which takes the response from about 826 KB to 57 KB.
+  - The breakdown takes `since`.
+- **Keeper attempts.** Every attempt was already stored per mint and cycle. `/health` and `/v1/registry` now report the last 7 days, shown on the registry page.
+
+Numbers from the production API at 02:20 UTC:
+
+| Scope | Samples | Median bps | p90 bps |
+|---|---|---|---|
+| v4, all samples | 22,330 | 34 | 458 |
+| v4 since two hop exits (02:05:50 UTC) | 813 | 31 | 385 |
+| Meteora DLMM since two hop exits | 39 | 17 | 125 |
+| Meteora DLMM, all v4 samples | 831 | 9,576 | 10,000 |
+
+The Meteora DLMM drop comes from the change; the all samples row still carries the old misses.
+
+Wallet payslip time on 5 public wallets, cold, production:
+- Before: 3.29, 3.11, 3.36, 2.18 and 2.56 s.
+- After: 2.87, 2.77, 3.50, 2.17 and 2.65 s.
+- None of the five held a token that needed a two hop route.
+
+Keeper, last 7 days: 16,627 confirmed, 0 failed.
+
+Phase 3 code:
+- **Strict mint.** A mainnet build only compiles with `strict-mint`. `scripts/check-mainnet-strict.sh` proves it, and CI runs the script. A fake mint is rejected by the unit test and the Anchor test.
+- **Update checks.**
+  - Every update check now lives in one pure `check_update`.
+  - It also refuses a zero or negative `updated_unix`, and a timestamp older than the stored one (new error codes 6010 and 6011, appended).
+  - 3 property tests run 20,000 cases each.
+  - The fuzz target `check_update` ran 15,128,888 inputs in 61 s with no failure.
+  - The Anchor suite passes 11 of 11 in both builds. One vault test was rewritten, because it relied on backdating a stored timestamp.
+- **Mainnet plan.** `docs/MAINNET.md` has the measured cost: 0.517 SOL with exact sizing, or 1.034 SOL with upgrade headroom, plus about 199 write transactions. It also covers the Squads steps for both authorities and a reviewer checklist. Nothing was run.
+
+Needs James:
+- The devnet program still runs the old checks; upgrading it needs the upgrade authority, devnet only.
+- A mainnet deploy at the current program id needs the lost program keypair, or a decision on a new id.
+- The Squads multisig members.
