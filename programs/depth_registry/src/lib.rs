@@ -186,7 +186,7 @@ pub struct TokenDepth {
     pub bump: u8,
 }
 
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug, InitSpace)]
 pub struct UpsertDepthArgs {
     pub updated_slot: u64,
     pub updated_unix: i64,
