@@ -394,6 +394,41 @@ pub fn read_existing<R: RegistryRpc>(
     Ok(existing)
 }
 
+/// depth_registry error names by code, in the order of the program's error enum (6000 onward).
+const PROGRAM_ERRORS: [&str; 12] = [
+    "Unauthorized",
+    "InvalidAuthority",
+    "InvalidMintOwner",
+    "MintMismatch",
+    "InvalidConfidence",
+    "InvalidHaircut",
+    "DecreasingHaircut",
+    "InvalidSpotPrice",
+    "OlderSlot",
+    "VersionOverflow",
+    "OlderTimestamp",
+    "InvalidTimestamp",
+];
+
+/// Adds the program's error name to a "custom program error: 0x177a" message, so a recorded
+/// failure reads "OlderTimestamp (6010)" instead of a bare hex code.
+pub fn name_program_error(message: &str) -> String {
+    let Some(start) = message.find("custom program error: 0x") else {
+        return message.to_owned();
+    };
+    let hex: String = message[start + "custom program error: 0x".len()..]
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect();
+    match u32::from_str_radix(&hex, 16)
+        .ok()
+        .and_then(|code| Some((code, PROGRAM_ERRORS.get(code.checked_sub(6000)? as usize)?)))
+    {
+        Some((code, name)) => format!("{message} ({name}, {code})"),
+        None => message.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -686,5 +721,26 @@ mod tests {
         assert_eq!(choose_priority_fee(&[0, 0, 0]), MIN_PRIORITY_FEE);
         assert_eq!(choose_priority_fee(&[2_000, 50_000, 9_000]), 9_000);
         assert_eq!(choose_priority_fee(&[10_000_000]), MAX_PRIORITY_FEE);
+    }
+
+    #[test]
+    fn program_errors_are_named_including_the_new_timestamp_codes() {
+        assert_eq!(
+            name_program_error("Error processing Instruction 1: custom program error: 0x177a"),
+            "Error processing Instruction 1: custom program error: 0x177a (OlderTimestamp, 6010)"
+        );
+        assert!(
+            name_program_error("custom program error: 0x177b")
+                .ends_with("(InvalidTimestamp, 6011)")
+        );
+        assert!(name_program_error("custom program error: 0x1778").ends_with("(OlderSlot, 6008)"));
+        assert_eq!(
+            name_program_error("custom program error: 0x1"),
+            "custom program error: 0x1"
+        );
+        assert_eq!(
+            name_program_error("blockhash not found"),
+            "blockhash not found"
+        );
     }
 }
