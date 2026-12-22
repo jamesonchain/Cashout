@@ -1,0 +1,23 @@
+[package]
+name = "depth_registry-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+anchor-lang = "0.32.1"
+depth_registry = { path = ".." }
+
+# Its own workspace, so the fuzzer's dependencies stay out of the main build.
+[workspace]
+
+[[bin]]
+name = "check_update"
+path = "fuzz_targets/check_update.rs"
+test = false
+doc = false
+bench = false
