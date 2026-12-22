@@ -1966,6 +1966,7 @@ async fn build_registry(state: &AppState) -> Result<serde_json::Value, ApiError>
         "onchain_error": onchain_error,
         "tokens": tokens,
         "keeper": keeper_status(&state.db).await,
+        "keeper_last_7_days": keeper_attempts_last_7_days(&state.db).await,
     }))
 }
 async fn docs() -> Json<serde_json::Value> {
