@@ -1,7 +1,7 @@
 //! Concentrated pools read from their live accounts for the token exit estimate.
 
 use cashout_clmm::curve::Leg;
-use cashout_clmm::rpc::{AccountCache, RpcLoader};
+use cashout_clmm::rpc::{AccountCache, CurveError, RpcLoader};
 use solana_pubkey::Pubkey;
 use std::str::FromStr;
 use std::time::Duration;
@@ -79,15 +79,18 @@ pub async fn dollar_curve<C: AccountCache>(
     decimals: u8,
     price_usd: f64,
     now: i64,
-) -> Result<(Vec<(f64, f64)>, f64), String> {
-    let other_decimals = cashout_engine::pairs::exit_asset_decimals(side.other_mint)
-        .ok_or("not paired with SOL or a dollar stablecoin")?;
-    let pool = Pubkey::from_str(side.address).map_err(|_| "pool address is not a public key")?;
+) -> Result<(Vec<(f64, f64)>, f64), CurveError> {
+    let other_decimals =
+        cashout_engine::pairs::exit_asset_decimals(side.other_mint).ok_or_else(|| {
+            CurveError::Failed("not paired with SOL or a dollar stablecoin".to_owned())
+        })?;
+    let pool = Pubkey::from_str(side.address)
+        .map_err(|_| CurveError::Failed("pool address is not a public key".to_owned()))?;
     let sold = Pubkey::from_str(mint)
-        .map_err(|_| "mint is not a public key")?
+        .map_err(|_| CurveError::Failed("mint is not a public key".to_owned()))?
         .to_bytes();
     let received = Pubkey::from_str(side.other_mint)
-        .map_err(|_| "pair mint is not a public key")?
+        .map_err(|_| CurveError::Failed("pair mint is not a public key".to_owned()))?
         .to_bytes();
     let found = tokio::time::timeout(
         LOAD_TIMEOUT,
@@ -107,7 +110,7 @@ pub async fn dollar_curve<C: AccountCache>(
         ),
     )
     .await
-    .map_err(|_| "timed out".to_owned())??;
+    .map_err(|_| CurveError::Failed("timed out".to_owned()))??;
     Ok((found.curve, found.fee_bps))
 }
 
