@@ -42,7 +42,10 @@ fn classify(error: &ClientError) -> SendError {
         Some(TransactionError::BlockhashNotFound) | None => {
             SendError::Transient(format!("{:?}", error.kind).chars().take(240).collect())
         }
-        Some(other) => SendError::Rejected(other.to_string()),
+        // A program error is final: record it by name, for example OlderTimestamp (6010).
+        Some(other) => SendError::Rejected(cashout_worker::registry::name_program_error(
+            &other.to_string(),
+        )),
     }
 }
 
