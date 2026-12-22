@@ -208,21 +208,52 @@ pub struct DollarCurve {
     pub fee_bps: f64,
 }
 
+/// Why a pool's dollar curve could not be used.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CurveError {
+    /// The pool was read and simulated, and holds no usable liquidity near the price.
+    Empty(String),
+    /// The pool could not be read or simulated.
+    Failed(String),
+}
+
+impl std::fmt::Display for CurveError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Empty(reason) => write!(formatter, "empty pool: {reason}"),
+            Self::Failed(reason) => write!(formatter, "{reason}"),
+        }
+    }
+}
+
+impl From<CurveError> for String {
+    fn from(error: CurveError) -> Self {
+        error.to_string()
+    }
+}
+
 impl<C: AccountCache> RpcLoader<C> {
     /// Loads `pool` and simulates selling `sold` into it, priced in dollars with `received`.
+    /// A pool that cannot pay back half of the smallest sample sale is reported as empty.
     pub async fn dollar_curve(
         &self,
         pool: &Pubkey,
         sold: crate::curve::Leg<'_>,
         received: crate::curve::Leg<'_>,
         now: i64,
-    ) -> Result<DollarCurve, String> {
+    ) -> Result<DollarCurve, CurveError> {
         let model = self
             .pool_model(pool)
             .await
-            .map_err(|error| error.to_string())?;
-        let curve = crate::curve::usd_exit_curve(&model, sold, received, now)
-            .ok_or("the pool does not trade this token, or a price is missing")?;
+            .map_err(|error| CurveError::Failed(error.to_string()))?;
+        let curve = crate::curve::usd_exit_curve(&model, sold, received, now).ok_or_else(|| {
+            CurveError::Failed(
+                "the pool does not trade this token, or a price is missing".to_owned(),
+            )
+        })?;
+        if let Some(reason) = crate::curve::empty_reason(&curve) {
+            return Err(CurveError::Empty(reason));
+        }
         Ok(DollarCurve {
             curve,
             fee_bps: model.fee_rate() * 10_000.0,
