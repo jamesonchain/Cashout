@@ -1557,7 +1557,7 @@ async fn accuracy_breakdown(
     State(state): State<AppState>,
 ) -> Result<Json<breakdown::Breakdown>, ApiError> {
     let rows = sqlx::query_as::<_, breakdown::Row>(
-        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0 AND ($1::text IS NULL OR model_version = $1)",
+        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps, size_usd::double precision AS size_usd FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0 AND ($1::text IS NULL OR model_version = $1)",
     )
     .bind(query.model.filter(|model| !model.is_empty()))
     .fetch_all(&state.db)

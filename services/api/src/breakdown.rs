@@ -76,6 +76,103 @@ pub struct Row {
     pub signed_error_bps: f64,
     /// The previous model's error on the same quote, for samples that recorded it.
     pub baseline_error_bps: Option<i32>,
+    pub size_usd: f64,
+}
+
+/// Groups with fewer samples than this report their count but no median or p90.
+pub const MIN_GROUP_SAMPLES: usize = 20;
+
+/// A group's sample count, with median and p90 only when there are enough samples.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Group {
+    pub samples: usize,
+    pub enough_data: bool,
+    pub median_abs_error_bps: Option<f64>,
+    pub p90_abs_error_bps: Option<f64>,
+}
+
+fn group(values: &[f64]) -> Group {
+    let enough = values.len() >= MIN_GROUP_SAMPLES;
+    let summary = metric(values);
+    Group {
+        samples: values.len(),
+        enough_data: enough,
+        median_abs_error_bps: enough.then_some(summary.median_abs_error_bps),
+        p90_abs_error_bps: enough.then_some(summary.p90_abs_error_bps),
+    }
+}
+
+/// The venue a sample's main pool belongs to, by CoinGecko DEX id; older samples without a main
+/// pool fall back to Jupiter's route label.
+pub fn venue_group(main_pool_dex: Option<&str>, route_label: &str) -> &'static str {
+    match recorded(main_pool_dex) {
+        Some("orca") => "Orca",
+        Some("raydium-clmm") => "Raydium CLMM",
+        Some("meteora") => "Meteora DLMM",
+        Some("pumpswap") => "PumpSwap",
+        Some(_) => "Other",
+        None => match route_label {
+            "Whirlpool" => "Orca",
+            "Raydium CLMM" => "Raydium CLMM",
+            "Meteora DLMM" => "Meteora DLMM",
+            "Pump.fun Amm" => "PumpSwap",
+            _ => "Other",
+        },
+    }
+}
+
+/// Size ranges in dollars, lower bound included.
+pub const SIZE_RANGES: [(&str, f64, f64); 4] = [
+    ("Under $100", 0.0, 100.0),
+    ("$100 to $1k", 100.0, 1_000.0),
+    ("$1k to $10k", 1_000.0, 10_000.0),
+    ("Over $10k", 10_000.0, f64::INFINITY),
+];
+
+pub fn size_range(size_usd: f64) -> &'static str {
+    SIZE_RANGES
+        .iter()
+        .find(|(_, low, high)| size_usd >= *low && size_usd < *high)
+        .map_or("Over $10k", |(label, _, _)| label)
+}
+
+/// Every venue and size range, in a fixed order, including empty ones.
+#[derive(Serialize)]
+pub struct Scoreboard {
+    pub by_venue: Vec<(&'static str, Group)>,
+    pub by_size_range: Vec<(&'static str, Group)>,
+}
+
+pub fn scoreboard(rows: &[Row]) -> Scoreboard {
+    let venues = ["Orca", "Raydium CLMM", "Meteora DLMM", "PumpSwap", "Other"];
+    let errors = |keep: &dyn Fn(&Row) -> bool| -> Vec<f64> {
+        rows.iter()
+            .filter(|row| keep(row))
+            .map(|row| f64::from(row.error_bps))
+            .collect()
+    };
+    Scoreboard {
+        by_venue: venues
+            .iter()
+            .map(|name| {
+                (
+                    *name,
+                    group(&errors(&|row| {
+                        venue_group(row.main_pool_dex.as_deref(), &row.dex) == *name
+                    })),
+                )
+            })
+            .collect(),
+        by_size_range: SIZE_RANGES
+            .iter()
+            .map(|(name, _, _)| {
+                (
+                    *name,
+                    group(&errors(&|row| size_range(row.size_usd) == *name)),
+                )
+            })
+            .collect(),
+    }
 }
 
 /// The current model against the previous one, on samples scored by both.
@@ -141,6 +238,8 @@ pub struct Breakdown {
     pub bias_by_pool_type_and_size: BTreeMap<PoolType, BTreeMap<String, f64>>,
     /// The current model against the previous one on the same quotes, once samples hold both.
     pub model_comparison: Option<Comparison>,
+    /// By venue and size range, with thin groups marked.
+    pub scoreboard: Scoreboard,
 }
 
 fn summarize<K: Ord>(groups: BTreeMap<K, Vec<f64>>) -> BTreeMap<K, Metric> {
@@ -207,6 +306,7 @@ pub fn breakdown(rows: &[Row]) -> Breakdown {
             })
             .collect(),
         model_comparison: comparison(rows),
+        scoreboard: scoreboard(rows),
     }
 }
 
@@ -258,7 +358,47 @@ mod tests {
             error_bps: error,
             signed_error_bps: f64::from(-error),
             baseline_error_bps: None,
+            size_usd: 100.0,
         }
+    }
+
+    #[test]
+    fn scoreboard_groups_by_venue_and_size_and_hides_thin_groups() {
+        let mut rows: Vec<Row> = (0..25)
+            .map(|index| row("$100", "Raydium", Some("pumpswap"), index))
+            .collect();
+        rows.push(row("$100", "Whirlpool", None, 7));
+        for row in rows.iter_mut().take(3) {
+            row.size_usd = 25_000.0;
+        }
+        let board = scoreboard(&rows);
+        let venue = |name: &str| {
+            &board
+                .by_venue
+                .iter()
+                .find(|(label, _)| *label == name)
+                .expect("venue")
+                .1
+        };
+        assert_eq!(venue("PumpSwap").samples, 25);
+        assert!(venue("PumpSwap").enough_data);
+        assert_eq!(venue("PumpSwap").median_abs_error_bps, Some(12.0));
+        assert_eq!(venue("Orca").samples, 1);
+        assert_eq!(venue("Orca").median_abs_error_bps, None);
+        let size = |name: &str| {
+            &board
+                .by_size_range
+                .iter()
+                .find(|(label, _)| *label == name)
+                .expect("size")
+                .1
+        };
+        assert_eq!(size("$100 to $1k").samples, 23);
+        assert_eq!(size("Over $10k").samples, 3);
+        assert!(!size("Over $10k").enough_data);
+        assert_eq!(size("Under $100").samples, 0);
+        assert_eq!(size_range(99.99), "Under $100");
+        assert_eq!(size_range(1_000.0), "$1k to $10k");
     }
 
     #[test]
