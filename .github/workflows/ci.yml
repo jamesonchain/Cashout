@@ -25,6 +25,7 @@ jobs:
         with: { components: rustfmt, clippy }
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace
+      - run: bash scripts/check-mainnet-strict.sh
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
   security:
     runs-on: ubuntu-latest
