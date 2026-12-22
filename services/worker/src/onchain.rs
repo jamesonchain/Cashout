@@ -89,6 +89,70 @@ pub async fn exit_curve<C: AccountCache>(
     })
 }
 
+/// A two hop exit: sells `mint` into `first` for the token on its other side, then all of that
+/// into `second`, which must pay out SOL, USDC or USDT. Raw amounts pass between the hops.
+pub async fn two_hop_curve<C: AccountCache>(
+    loader: &RpcLoader<C>,
+    first: &PoolResource,
+    second: &PoolResource,
+    mint: &str,
+    decimals: u8,
+    price_usd: f64,
+    now: i64,
+) -> Result<OnchainCurve, CurveError> {
+    let failed = |what: &str| CurveError::Failed(what.to_owned());
+    let middle = match (first.base_mint(), first.quote_mint()) {
+        (Some(base), Some(quote)) if base == mint => quote,
+        (Some(base), Some(quote)) if quote == mint => base,
+        _ => return Err(failed("first hop pairing is unknown")),
+    };
+    let (exit, exit_price) = match (second.base_mint(), second.quote_mint()) {
+        (Some(base), Some(quote)) if base == middle => {
+            (quote, second.attributes.quote_token_price_usd.as_deref())
+        }
+        (Some(base), Some(quote)) if quote == middle => {
+            (base, second.attributes.base_token_price_usd.as_deref())
+        }
+        _ => return Err(failed("second hop does not trade the middle token")),
+    };
+    let exit_decimals = cashout_engine::pairs::exit_asset_decimals(exit)
+        .ok_or_else(|| failed("second hop does not pay out SOL or a dollar stablecoin"))?;
+    let exit_price = parse_usd(exit_price)
+        .filter(|price| *price > 0.0)
+        .ok_or_else(|| failed("second hop has no exit price"))?;
+    let key = |text: Option<&str>, what: &str| {
+        text.and_then(|value| Pubkey::from_str(value).ok())
+            .ok_or_else(|| failed(what))
+    };
+    let first_pool = key(first.attributes.address.as_deref(), "first pool address")?;
+    let second_pool = key(second.attributes.address.as_deref(), "second pool address")?;
+    let sold = key(Some(mint), "mint")?.to_bytes();
+    let middle_key = key(Some(middle), "middle mint")?;
+    let received = key(Some(exit), "exit mint")?.to_bytes();
+    let found = loader
+        .two_hop_curve(
+            &first_pool,
+            &second_pool,
+            Leg {
+                mint: &sold,
+                decimals,
+                price_usd,
+            },
+            &middle_key,
+            Leg {
+                mint: &received,
+                decimals: exit_decimals,
+                price_usd: exit_price,
+            },
+            now,
+        )
+        .await?;
+    Ok(OnchainCurve {
+        curve: found.curve,
+        fee_bps: found.fee_bps,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +255,86 @@ mod tests {
         )
         .await;
         assert!(matches!(result, Err(CurveError::Empty(_))), "{result:?}");
+    }
+
+    fn clmm_fixture(name: &str) -> serde_json::Value {
+        let path = format!(
+            "{}/../../crates/clmm/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("json")
+    }
+
+    #[tokio::test]
+    async fn chains_a_recorded_pumpswap_pool_into_a_recorded_whirlpool() {
+        let pump = clmm_fixture("pumpswap-FnHWfV49ywCtGCDTyf34AVN8BiXxcgXUKqLctkrkP1gQ.json");
+        let whirl = clmm_fixture("whirlpool-Czfq3xZZDmsdGdUyrNLtRhGc47cXcZtLG4crryfu44zE.json");
+        let owned = |owner: &serde_json::Value, data: &serde_json::Value| {
+            if data.is_null() {
+                serde_json::Value::Null
+            } else {
+                serde_json::json!({"owner": owner, "data": [data, "base64"]})
+            }
+        };
+        let token_program = serde_json::json!("TokenkegQfeZyiNwAJbNbGKPFXCWQBjX7oWSPZcExJX");
+        let fee_program = serde_json::json!("pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ");
+        let replies = vec![
+            rpc_reply(vec![owned(&pump["program"], &pump["pool_data"])]),
+            rpc_reply(vec![
+                owned(&token_program, &pump["base_vault_data"]),
+                owned(&token_program, &pump["quote_vault_data"]),
+                owned(&token_program, &pump["base_mint_data"]),
+                owned(&fee_program, &pump["fee_config_data"]),
+            ]),
+            rpc_reply(vec![owned(&whirl["program"], &whirl["pool_data"])]),
+            rpc_reply(
+                whirl["tick_arrays"]
+                    .as_array()
+                    .expect("arrays")
+                    .iter()
+                    .map(|array| owned(&whirl["program"], &array["data"]))
+                    .collect(),
+            ),
+        ];
+        let url = scripted_server(replies).await;
+        let loader = RpcLoader::new(
+            reqwest::Client::new(),
+            url.replace("/quote", ""),
+            SharedCache(MemoryCache::default()),
+            ACCOUNT_TTL_SECONDS,
+        );
+        let base = pump["base_mint"].as_str().expect("mint");
+        let first = format!(
+            r#"{{"data":[{{"attributes":{{"address":"{}","reserve_in_usd":"40000"}},"relationships":{{"base_token":{{"data":{{"id":"solana_{base}"}}}},"quote_token":{{"data":{{"id":"solana_{SOL}"}}}}}}}}]}}"#,
+            pump["pool"].as_str().expect("pool")
+        );
+        let second = format!(
+            r#"{{"data":[{{"attributes":{{"address":"{}","reserve_in_usd":"13000000","base_token_price_usd":"55.2","quote_token_price_usd":"0.9997"}},"relationships":{{"base_token":{{"data":{{"id":"solana_{SOL}"}}}},"quote_token":{{"data":{{"id":"solana_{USDC}"}}}}}}}}]}}"#,
+            whirl["pool"].as_str().expect("pool")
+        );
+        let first: PoolResource = serde_json::from_str::<PoolEnvelope>(&first)
+            .expect("first")
+            .data
+            .remove(0);
+        let second: PoolResource = serde_json::from_str::<PoolEnvelope>(&second)
+            .expect("second")
+            .data
+            .remove(0);
+        // The token's price implied by the PumpSwap pool and the Whirlpool's SOL price.
+        let result = two_hop_curve(&loader, &first, &second, base, 6, 2.155e-4, 0)
+            .await
+            .expect("two hop curve");
+        let (size, received) = result.curve[0];
+        // About 1.05 percent PumpSwap fee and the Whirlpool fee, with prices taken at different moments.
+        assert!(
+            received / size > 0.97 && received / size < 1.0,
+            "{received} for {size}"
+        );
+        assert!(
+            result.fee_bps > 105.0 && result.fee_bps < 115.0,
+            "{}",
+            result.fee_bps
+        );
     }
 
     #[tokio::test]
