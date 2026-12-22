@@ -920,7 +920,40 @@ async fn keeper_status(db: &PgPool) -> Option<KeeperStatus> {
 /// Always 200 while the API runs, so a stopped keeper never restarts the API. The keeper's
 /// state is reported in the body: last cycle time, last failed count, balance and a stale flag.
 async fn healthz(State(state): State<AppState>) -> Json<serde_json::Value> {
-    Json(health_body(keeper_status(&state.db).await.as_ref()))
+    let mut body = health_body(keeper_status(&state.db).await.as_ref());
+    if let Some(counts) = keeper_attempts_last_7_days(&state.db).await {
+        body["keeper_last_7_days"] = serde_json::json!(counts);
+    }
+    Json(body)
+}
+
+/// Keeper update attempts in the last 7 days, one per token per cycle, by outcome.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize)]
+struct AttemptCounts {
+    confirmed: i64,
+    failed: i64,
+}
+
+fn attempt_counts(rows: &[(String, i64)]) -> AttemptCounts {
+    rows.iter()
+        .fold(AttemptCounts::default(), |mut counts, (status, count)| {
+            match status.as_str() {
+                "confirmed" => counts.confirmed += count,
+                "failed" => counts.failed += count,
+                _ => {}
+            }
+            counts
+        })
+}
+
+async fn keeper_attempts_last_7_days(db: &PgPool) -> Option<AttemptCounts> {
+    let rows: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT status, count(*) FROM registry_updates WHERE updated_at > now() - interval '7 days' GROUP BY status",
+    )
+    .fetch_all(db)
+    .await
+    .ok()?;
+    Some(attempt_counts(&rows))
 }
 
 fn health_body(keeper: Option<&KeeperStatus>) -> serde_json::Value {
@@ -2225,6 +2258,23 @@ mod tests {
             .collect();
         assert_eq!(kept, ["main", "bare"]);
     }
+    #[test]
+    fn keeper_attempts_are_counted_by_outcome() {
+        let rows = vec![
+            ("confirmed".to_owned(), 250),
+            ("failed".to_owned(), 3),
+            ("pending".to_owned(), 9),
+        ];
+        assert_eq!(
+            attempt_counts(&rows),
+            AttemptCounts {
+                confirmed: 250,
+                failed: 3
+            }
+        );
+        assert_eq!(attempt_counts(&[]), AttemptCounts::default());
+    }
+
     #[test]
     fn rejects_non_solana_mints() {
         assert!(validate_mint("not-a-mint").is_err());
