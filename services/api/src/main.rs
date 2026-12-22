@@ -987,6 +987,7 @@ fn stable_or_sol(mint: &str) -> bool {
 async fn wallet_exit(
     state: &AppState,
     mint: &str,
+    decimals: u8,
     spot: f64,
     paper: f64,
 ) -> Result<cashout_engine::ExitResult, ApiError> {
@@ -995,15 +996,21 @@ async fn wallet_exit(
         .top_pools("solana", mint)
         .await
         .map_err(|error| ApiError::internal(error.to_string()))?;
-    let snapshots = pools
+    let exits: Vec<_> = pools
         .data
         .iter()
         .filter(|pool| is_exit_pool(mint, pool))
+        .collect();
+    // The live model (v4): the deepest supported pools are simulated on their accounts.
+    let curves = onchain_curves(state, mint, decimals, spot, &exits).await;
+    let snapshots = exits
+        .iter()
         .filter_map(|pool| {
             let reserve = parse_number(pool.attributes.reserve_in_usd.as_deref())?;
+            let simulated = curves.get(&pool.attributes.address);
             Some(PoolSnapshot {
                 reserve_usd: reserve,
-                fee_bps: 30.0,
+                fee_bps: simulated.map_or(30.0, |(_, fee)| *fee),
                 effective_depth_factor: 1.0,
                 volume_24h_usd: parse_number(
                     pool.attributes
@@ -1012,7 +1019,7 @@ async fn wallet_exit(
                         .and_then(|value| value.h24.as_deref()),
                 )
                 .unwrap_or(0.0),
-                exit_curve: None,
+                exit_curve: simulated.map(|(curve, _)| Arc::new(curve.clone())),
             })
         })
         .collect::<Vec<_>>();
@@ -1080,7 +1087,15 @@ async fn value_wallet_holding(
             status: "priced",
         };
     }
-    match wallet_exit(state, &holding.mint, spot.unwrap_or(0.0), paper).await {
+    match wallet_exit(
+        state,
+        &holding.mint,
+        holding.decimals,
+        spot.unwrap_or(0.0),
+        paper,
+    )
+    .await
+    {
         Ok(exit) => WalletTokenResponse {
             mint: holding.mint,
             symbol: holding.symbol,
