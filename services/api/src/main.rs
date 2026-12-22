@@ -231,6 +231,17 @@ struct ErrorRow {
     size_bucket: String,
     dex: String,
     error_bps: i32,
+    model_version: String,
+}
+
+/// The model that makes the payslip estimates now. Older versions stay in the data for comparison.
+const LIVE_MODEL: &str = "v4-onchain-pools";
+
+#[derive(Serialize)]
+struct LiveModelScore {
+    model: &'static str,
+    #[serde(flatten)]
+    metric: Metric,
 }
 #[derive(Serialize)]
 struct AccuracyResponse {
@@ -249,6 +260,8 @@ struct AccuracyResponse {
     /// The twenty most recent accepted samples, newest first.
     latest_samples: Vec<AccuracySampleResponse>,
     rejected_samples: i64,
+    /// Median and p90 for the live model only; the top level figures cover every model.
+    live_model: LiveModelScore,
     /// Count of rejected samples per recorded reason.
     rejection_reasons: BTreeMap<String, i64>,
 }
@@ -1468,8 +1481,13 @@ async fn stream_token(mut socket: WebSocket, coingecko: CoinGeckoClient, mint: S
 }
 async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse>, ApiError> {
     let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE ORDER BY a.quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
-    let rows = sqlx::query_as::<_, ErrorRow>("SELECT size_bucket, dex, error_bps FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
+    let rows = sqlx::query_as::<_, ErrorRow>("SELECT size_bucket, dex, error_bps, model_version FROM accuracy_samples WHERE accepted = TRUE ORDER BY quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let all: Vec<f64> = rows.iter().map(|row| row.error_bps as f64).collect();
+    let live: Vec<f64> = rows
+        .iter()
+        .filter(|row| row.model_version == LIVE_MODEL)
+        .map(|row| row.error_bps as f64)
+        .collect();
     let mut by_size: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     let mut by_dex: BTreeMap<String, Vec<f64>> = BTreeMap::new();
     for row in rows {
@@ -1520,6 +1538,10 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
         worst_samples,
         latest_samples,
         rejected_samples,
+        live_model: LiveModelScore {
+            model: LIVE_MODEL,
+            metric: metric(&live),
+        },
         rejection_reasons,
     }))
 }
