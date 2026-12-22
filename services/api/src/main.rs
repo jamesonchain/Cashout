@@ -1806,16 +1806,29 @@ async fn accuracy(
 struct BreakdownQuery {
     /// Only samples made by this model version, for example `v2-exit-pairs`.
     model: Option<String>,
+    /// Only samples quoted at or after this time, for example `2026-12-22T03:00:00Z`.
+    since: Option<String>,
 }
 
 async fn accuracy_breakdown(
     Query(query): Query<BreakdownQuery>,
     State(state): State<AppState>,
 ) -> Result<Json<breakdown::Breakdown>, ApiError> {
+    let since = match query.since.as_deref().filter(|value| !value.is_empty()) {
+        Some(text) => Some(
+            chrono::DateTime::parse_from_rfc3339(text)
+                .map_err(|_| {
+                    ApiError::bad_request("invalid_since", "since must be an RFC 3339 time")
+                })?
+                .to_rfc3339(),
+        ),
+        None => None,
+    };
     let rows = sqlx::query_as::<_, breakdown::Row>(
-        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps, size_usd::double precision AS size_usd FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0 AND ($1::text IS NULL OR model_version = $1)",
+        "SELECT size_bucket, dex, main_pool_dex, error_bps, ((predicted_exit_usd - quoted_exit_usd) / NULLIF(quoted_exit_usd, 0) * 10000)::double precision AS signed_error_bps, baseline_error_bps, size_usd::double precision AS size_usd FROM accuracy_samples WHERE accepted = TRUE AND quoted_exit_usd > 0 AND ($1::text IS NULL OR model_version = $1) AND ($2::text IS NULL OR quote_at >= $2::text::timestamptz)",
     )
     .bind(query.model.filter(|model| !model.is_empty()))
+    .bind(since)
     .fetch_all(&state.db)
     .await
     .map_err(|error| ApiError::internal(error.to_string()))?;
