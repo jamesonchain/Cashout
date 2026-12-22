@@ -238,10 +238,17 @@ export function TokenConfidence({ data }: { data: ExitData }) {
   return <span className="muted-copy">Confidence {data.confidence} of 100</span>;
 }
 
+const ROUTE_NOTES: Record<string, { label: string; detail: string }> = {
+  two_hop: { label: "Two hop exit", detail: "No pool pays out SOL or dollars directly, so the sale goes through another token first, then into SOL or dollars." },
+  direct_and_two_hop: { label: "Two hop exit", detail: "Part of a large sale may go through another token first, where that path is deeper than the direct pools." },
+};
+
 export function TokenFlags({ data }: { data: ExitData }) {
   const flags = useMemo(() => flagViews(data.flags), [data.flags]);
+  const route = data.exit_route ? ROUTE_NOTES[data.exit_route] : undefined;
   return (
     <div className="flag-row" aria-label="Risk flags">
+      {route ? <FlagBadge label={route.label} tone="neutral" detail={route.detail} /> : null}
       {flags.map((flag) => <FlagBadge key={flag.label} label={flag.label} tone={flag.tone} detail={flag.detail} />)}
     </div>
   );
