@@ -131,6 +131,10 @@ pub fn token_amount(data: &[u8]) -> Result<u64, DecodeError> {
 pub fn mint_supply(data: &[u8]) -> Result<u64, DecodeError> {
     u64_at(data, 36)
 }
+/// A mint's decimals: SPL Token and Token 2022 mints keep them at offset 44.
+pub fn mint_decimals(data: &[u8]) -> Result<u8, DecodeError> {
+    crate::bytes::u8_at(data, 44)
+}
 
 /// A pool ready to sell its base token into.
 #[derive(Debug, Clone, PartialEq)]
@@ -238,6 +242,16 @@ mod tests {
                 "{amount_in}: {out} against {expected}, {error_bps:.2} bps"
             );
         }
+    }
+
+    #[test]
+    fn reads_the_recorded_mint_decimals() {
+        let (json, _, _) = recorded();
+        // Pump tokens have six decimals.
+        assert_eq!(
+            mint_decimals(&fixture::account(&json, "/base_mint_data")),
+            Ok(6)
+        );
     }
 
     #[test]
