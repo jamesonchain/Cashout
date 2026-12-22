@@ -74,9 +74,6 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
     // The current model simulates up to three concentrated ones on their live accounts.
     let exits = exit_pools(mint, &pools.data);
     let baseline_snapshots = engine_pools(exits.iter().copied());
-    if baseline_snapshots.is_empty() {
-        return TokenOutcome::Skipped("no SOL or dollar pool with a reserve".to_owned());
-    }
     let snapshots = match onchain {
         Some(loader) => {
             with_onchain_curves(
@@ -91,6 +88,35 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
         }
         None => baseline_snapshots.clone(),
     };
+    let mut snapshots = snapshots;
+    let mut exit_route = "direct";
+    if let Some(loader) = onchain {
+        let direct_depth: f64 = snapshots.iter().map(|pool| pool.reserve_usd).sum();
+        if let Some(two_hop) = two_hop_snapshot(
+            cg,
+            loader,
+            mint,
+            token.data.attributes.decimals,
+            price,
+            &pools.data,
+            direct_depth,
+            snapshot_at,
+        )
+        .await
+        {
+            exit_route = if snapshots.is_empty() {
+                "two_hop"
+            } else {
+                "direct_and_two_hop"
+            };
+            snapshots.push(two_hop);
+        }
+    }
+    if snapshots.is_empty() && baseline_snapshots.is_empty() {
+        return TokenOutcome::Skipped(
+            "no SOL or dollar pool with a reserve and no two hop exit".to_owned(),
+        );
+    }
     let main = main_pool(exits.iter().copied());
     let mut samples = Vec::new();
     for size in SAMPLE_SIZES_USD {
@@ -133,7 +159,8 @@ pub async fn sample_token<T: CgTransport, C: ResponseCache, A: AccountCache>(
             main.clone(),
             started.elapsed().as_secs_f64(),
         )
-        .with_baseline(baseline);
+        .with_baseline(baseline)
+        .with_exit_route(exit_route);
         samples.push((sample, unix_now()));
     }
     TokenOutcome::Sampled {
@@ -220,6 +247,75 @@ async fn with_onchain_curves<A: AccountCache>(
         .filter(|(index, _)| !dropped.contains(index))
         .map(|(_, (_, snapshot))| snapshot)
         .collect()
+}
+
+/// A two hop exit as one engine pool: the token's deepest supported pool into another token,
+/// then that token's deepest supported pool into SOL, USDC or USDT. Tried only when the first pool
+/// is deeper than all the direct exit pools together.
+#[allow(clippy::too_many_arguments)]
+async fn two_hop_snapshot<T: CgTransport, C: ResponseCache, A: AccountCache>(
+    cg: &BudgetedClient<T, C>,
+    loader: &RpcLoader<A>,
+    mint: &str,
+    decimals: u8,
+    price: f64,
+    pools: &[PoolResource],
+    direct_depth: f64,
+    now: i64,
+) -> Option<cashout_engine::PoolSnapshot> {
+    let supported =
+        |pool: &PoolResource| ONCHAIN_DEX_IDS.contains(&pool.dex_id().unwrap_or_default());
+    let other = |pool: &PoolResource, own: &str| -> Option<String> {
+        match (pool.base_mint()?, pool.quote_mint()?) {
+            (base, quote) if base == own => Some(quote.to_owned()),
+            (base, quote) if quote == own => Some(base.to_owned()),
+            _ => None,
+        }
+    };
+    let reserve =
+        |pool: &PoolResource| parse_usd(pool.attributes.reserve_in_usd.as_deref()).unwrap_or(0.0);
+    let first = pools
+        .iter()
+        .filter(|pool| !is_exit(mint, pool) && supported(pool) && other(pool, mint).is_some())
+        .max_by(|left, right| reserve(left).total_cmp(&reserve(right)))?;
+    if reserve(first) <= direct_depth {
+        return None;
+    }
+    let middle = other(first, mint)?;
+    let middle_pools: PoolEnvelope = cg
+        .get_json_fresh(
+            &format!("/onchain/networks/{NETWORK}/tokens/{middle}/pools"),
+            CACHE_TTL_SECONDS,
+        )
+        .await
+        .ok()?;
+    let second = middle_pools
+        .data
+        .iter()
+        .filter(|pool| is_exit(&middle, pool) && supported(pool) && pool.base_mint().is_some())
+        .max_by(|left, right| reserve(left).total_cmp(&reserve(right)))?;
+    let found = tokio::time::timeout(
+        ONCHAIN_LOAD_TIMEOUT,
+        crate::onchain::two_hop_curve(loader, first, second, mint, decimals, price, now),
+    )
+    .await;
+    match found {
+        Ok(Ok(curve)) => Some(cashout_engine::PoolSnapshot {
+            reserve_usd: reserve(first),
+            fee_bps: curve.fee_bps,
+            effective_depth_factor: 1.0,
+            volume_24h_usd: 0.0,
+            exit_curve: Some(std::sync::Arc::new(curve.curve)),
+        }),
+        Ok(Err(error)) => {
+            eprintln!("calibration: two hop exit for {mint} not used: {error}");
+            None
+        }
+        Err(_) => {
+            eprintln!("calibration: two hop exit for {mint} timed out");
+            None
+        }
+    }
 }
 
 /// The pool holding the most liquidity: its address and CoinGecko DEX id.
@@ -309,6 +405,8 @@ pub struct Sample {
     /// The previous model's estimate for the same snapshot, and its error against the quote.
     pub baseline_exit_usd: Option<f64>,
     pub baseline_error_bps: Option<f64>,
+    /// direct, two_hop or direct_and_two_hop.
+    pub exit_route: &'static str,
 }
 
 /// The model in use. v1 counted every listed pool as depth; v2 counts only SOL and dollar pairs;
@@ -319,6 +417,12 @@ pub const MODEL_VERSION: &str = "v4-onchain-pools";
 const BASELINE_MODEL_VERSION: &str = "v1";
 
 impl Sample {
+    /// Records how the estimate reached dollars.
+    pub fn with_exit_route(mut self, route: &'static str) -> Self {
+        self.exit_route = route;
+        self
+    }
+
     /// Marks the sample as made by the current model and attaches the previous model's estimate.
     pub fn with_baseline(mut self, baseline_exit_usd: f64) -> Self {
         self.model_version = MODEL_VERSION;
@@ -360,6 +464,7 @@ pub fn build_sample(
         model_version: BASELINE_MODEL_VERSION,
         baseline_exit_usd: None,
         baseline_error_bps: None,
+        exit_route: "direct",
     }
 }
 
@@ -371,8 +476,8 @@ pub async fn persist(
     quote_at: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO accuracy_samples (mint, size_usd, predicted_exit_usd, quoted_exit_usd, error_bps, snapshot_at, quote_at, size_bucket, dex, snapshot_age_seconds, accepted, rejection_reason, main_pool_address, main_pool_dex, model_version, baseline_exit_usd, baseline_error_bps) \
-         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+        "INSERT INTO accuracy_samples (mint, size_usd, predicted_exit_usd, quoted_exit_usd, error_bps, snapshot_at, quote_at, size_bucket, dex, snapshot_age_seconds, accepted, rejection_reason, main_pool_address, main_pool_dex, model_version, baseline_exit_usd, baseline_error_bps, exit_route) \
+         VALUES ($1, $2, $3, $4, $5, to_timestamp($6), to_timestamp($7), $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
     )
     .bind(&sample.mint)
     .bind(sample.size_usd)
@@ -391,6 +496,7 @@ pub async fn persist(
     .bind(sample.model_version)
     .bind(sample.baseline_exit_usd)
     .bind(sample.baseline_error_bps.map(|value| value.round() as i32))
+    .bind(sample.exit_route)
     .execute(db)
     .await
     .map(|_| ())
