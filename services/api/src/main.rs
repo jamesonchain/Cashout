@@ -261,8 +261,13 @@ struct AccuracyResponse {
     last_run_at: Option<String>,
     period_start: Option<String>,
     period_end: Option<String>,
-    /// Every accepted sample, oldest first. Used for the scatter and the error over time chart.
+    /// One page of accepted samples, oldest first within the page; the newest page by default.
     samples_detail: Vec<AccuracySampleResponse>,
+    /// Pass as `before` for the next, older page; null on the last page.
+    next_cursor: Option<i64>,
+    /// Distinct tokens and UTC days across every accepted sample.
+    token_count: i64,
+    day_count: i64,
     /// The ten largest errors, shown openly.
     worst_samples: Vec<AccuracySampleResponse>,
     /// The twenty most recent accepted samples, newest first.
@@ -275,6 +280,7 @@ struct AccuracyResponse {
 }
 #[derive(Debug, Clone, Serialize, FromRow)]
 struct AccuracySampleResponse {
+    id: i64,
     mint: String,
     symbol: Option<String>,
     size_usd: f64,
@@ -1695,8 +1701,46 @@ async fn stream_token(mut socket: WebSocket, coingecko: CoinGeckoClient, mint: S
         }
     }
 }
-async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse>, ApiError> {
-    let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE ORDER BY a.quote_at DESC LIMIT 10000").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
+/// `samples_detail` comes in pages, newest first: `limit` (default 200, at most 1,000) and
+/// `before`, the `next_cursor` of the previous page.
+#[derive(Deserialize)]
+struct AccuracyQuery {
+    limit: Option<i64>,
+    before: Option<i64>,
+}
+
+const DETAIL_PAGE: i64 = 200;
+const DETAIL_PAGE_MAX: i64 = 1_000;
+
+async fn accuracy(
+    Query(query): Query<AccuracyQuery>,
+    State(state): State<AppState>,
+) -> Result<Json<AccuracyResponse>, ApiError> {
+    let internal = |error: sqlx::Error| ApiError::internal(error.to_string());
+    let limit = query.limit.unwrap_or(DETAIL_PAGE).clamp(1, DETAIL_PAGE_MAX);
+    let detail = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.id, a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE AND ($1::bigint IS NULL OR a.id < $1) ORDER BY a.id DESC LIMIT $2")
+        .bind(query.before)
+        .bind(limit)
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal)?;
+    let next_cursor = (detail.len() as i64 == limit)
+        .then(|| detail.last().map(|sample| sample.id))
+        .flatten();
+    let worst_samples = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.id, a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE ORDER BY a.error_bps DESC LIMIT 10")
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal)?;
+    let latest_samples = sqlx::query_as::<_, AccuracySampleResponse>("SELECT a.id, a.mint, t.symbol, a.size_usd::double precision AS size_usd, a.predicted_exit_usd::double precision AS predicted_exit_usd, a.quoted_exit_usd::double precision AS quoted_exit_usd, a.error_bps, a.dex, a.quote_at::text AS quote_at FROM accuracy_samples a LEFT JOIN tokens t ON t.mint = a.mint WHERE a.accepted = TRUE ORDER BY a.id DESC LIMIT 20")
+        .fetch_all(&state.db)
+        .await
+        .map_err(internal)?;
+    let (period_start, period_end, token_count, day_count): (Option<String>, Option<String>, i64, i64) = sqlx::query_as(
+        "SELECT min(quote_at)::text, max(quote_at)::text, count(DISTINCT mint), count(DISTINCT date_trunc('day', quote_at)) FROM accuracy_samples WHERE accepted = TRUE",
+    )
+    .fetch_one(&state.db)
+    .await
+    .map_err(internal)?;
     let rows = sqlx::query_as::<_, ErrorRow>("SELECT size_bucket, dex, error_bps, model_version FROM accuracy_samples WHERE accepted = TRUE").fetch_all(&state.db).await.map_err(|error| ApiError::internal(error.to_string()))?;
     let all: Vec<f64> = rows.iter().map(|row| row.error_bps as f64).collect();
     let live: Vec<f64> = rows
@@ -1726,13 +1770,6 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
     .into_iter()
     .collect();
     let rejected_samples: i64 = rejection_reasons.values().sum();
-    // detail arrives newest first.
-    let period_start = detail.last().map(|sample| sample.quote_at.clone());
-    let period_end = detail.first().map(|sample| sample.quote_at.clone());
-    let latest_samples = detail.iter().take(20).cloned().collect::<Vec<_>>();
-    let mut worst_samples = detail.clone();
-    worst_samples.sort_by_key(|sample| std::cmp::Reverse(sample.error_bps));
-    worst_samples.truncate(10);
     let mut samples_detail = detail;
     samples_detail.reverse();
     Ok(Json(AccuracyResponse {
@@ -1751,6 +1788,9 @@ async fn accuracy(State(state): State<AppState>) -> Result<Json<AccuracyResponse
         period_start,
         period_end,
         samples_detail,
+        next_cursor,
+        token_count,
+        day_count,
         worst_samples,
         latest_samples,
         rejected_samples,
