@@ -187,6 +187,9 @@ struct WalletTokenResponse {
     fees_usd: f64,
     price_impact_usd: f64,
     status: &'static str,
+    /// Set when the holding was valued through another token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exit_route: Option<ExitRoute>,
 }
 #[derive(Debug, Serialize)]
 struct WalletResponse {
@@ -1194,7 +1197,7 @@ async fn wallet_exit(
     decimals: u8,
     spot: f64,
     paper: f64,
-) -> Result<cashout_engine::ExitResult, ApiError> {
+) -> Result<(cashout_engine::ExitResult, ExitRoute), ApiError> {
     let pools = state
         .coingecko
         .top_pools("solana", mint)
@@ -1228,18 +1231,35 @@ async fn wallet_exit(
             })
         })
         .collect::<Vec<_>>();
+    let mut snapshots = snapshots;
+    let direct_depth: f64 = snapshots.iter().map(|pool| pool.reserve_usd).sum();
+    let route = match two_hop_exit(state, mint, decimals, spot, &pools.data, direct_depth).await {
+        Some((snapshot, _)) => {
+            let route = if snapshots.is_empty() {
+                ExitRoute::TwoHop
+            } else {
+                ExitRoute::DirectAndTwoHop
+            };
+            snapshots.push(snapshot);
+            route
+        }
+        None => ExitRoute::Direct,
+    };
     if snapshots.is_empty() {
         return Err(ApiError::bad_request(
             "no_pool_depth",
             "no usable pool depth",
         ));
     }
-    Ok(estimate(&ExitInput {
-        spot_price_usd: spot,
-        position_usd: paper,
-        pools: snapshots,
-        flags: RiskFlags::default(),
-    }))
+    Ok((
+        estimate(&ExitInput {
+            spot_price_usd: spot,
+            position_usd: paper,
+            pools: snapshots,
+            flags: RiskFlags::default(),
+        }),
+        route,
+    ))
 }
 
 async fn value_wallet_holding(
@@ -1274,6 +1294,7 @@ async fn value_wallet_holding(
             fees_usd: 0.0,
             price_impact_usd: 0.0,
             status: "unpriced",
+            exit_route: None,
         };
     }
     if stable_or_sol(&holding.mint) {
@@ -1290,6 +1311,7 @@ async fn value_wallet_holding(
             fees_usd: 0.0,
             price_impact_usd: 0.0,
             status: "priced",
+            exit_route: None,
         };
     }
     match wallet_exit(
@@ -1301,7 +1323,7 @@ async fn value_wallet_holding(
     )
     .await
     {
-        Ok(exit) => WalletTokenResponse {
+        Ok((exit, route)) => WalletTokenResponse {
             mint: holding.mint,
             symbol: holding.symbol,
             name: holding.name,
@@ -1314,6 +1336,7 @@ async fn value_wallet_holding(
             fees_usd: exit.deductions.fees_usd,
             price_impact_usd: exit.deductions.price_impact_usd,
             status: "priced",
+            exit_route: (route != ExitRoute::Direct).then_some(route),
         },
         Err(_) => WalletTokenResponse {
             mint: holding.mint,
@@ -1328,6 +1351,7 @@ async fn value_wallet_holding(
             fees_usd: 0.0,
             price_impact_usd: 0.0,
             status: "unpriced",
+            exit_route: None,
         },
     }
 }
@@ -2193,6 +2217,7 @@ mod tests {
             fees_usd: 0.0,
             price_impact_usd: haircut,
             status,
+            exit_route: None,
         }
     }
 
