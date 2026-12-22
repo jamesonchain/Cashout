@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import type { AccuracyData, BreakdownData, ModelComparison } from "@/app/components/api";
+import type { AccuracyData, BreakdownData, ModelComparison, ScoreGroup } from "@/app/components/api";
 import { EmptyState } from "@/app/components/shared";
 import { usePrefetchRoutes } from "@/app/components/use-prefetch-routes";
 import { binByTime, groupRuns, parseTime, sizeOrder, timeAgo } from "@/lib/accuracy";
@@ -51,6 +51,26 @@ function ErrorTable({ title, groups, order }: { title: string; groups: Record<st
       <caption>{title}</caption>
       <thead><tr><th scope="col">Group</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">p90</th></tr></thead>
       <tbody>{rows.map(([label, metric]) => <tr key={label}><th scope="row">{label}</th><td className="num">{metric.count.toLocaleString("en-US")}</td><td className="num">{Math.round(metric.median_abs_error_bps)} bps</td><td className="num">{Math.round(metric.p90_abs_error_bps)} bps</td></tr>)}</tbody>
+    </table>
+  );
+}
+
+function GroupTable({ title, rows }: { title: string; rows: [string, ScoreGroup][] }) {
+  return (
+    <table className="error-table">
+      <caption>{title}</caption>
+      <thead><tr><th scope="col">Group</th><th scope="col">Samples</th><th scope="col">Median</th><th scope="col">p90</th></tr></thead>
+      <tbody>
+        {rows.map(([label, group]) => (
+          <tr key={label}>
+            <th scope="row">{label}</th>
+            <td className="num">{group.samples.toLocaleString("en-US")}</td>
+            {group.enough_data && group.median_abs_error_bps !== null && group.p90_abs_error_bps !== null
+              ? <><td className="num">{Math.round(group.median_abs_error_bps)} bps</td><td className="num">{Math.round(group.p90_abs_error_bps)} bps</td></>
+              : <td colSpan={2} className="muted">Not enough data</td>}
+          </tr>
+        ))}
+      </tbody>
     </table>
   );
 }
@@ -134,10 +154,18 @@ export function AccuracyView({ data, current = null, steps = { exitPairs: null, 
       {current && current.samples ? (
         <section className="chart-card" aria-labelledby="now-title">
           <div className="chart-head"><h2 id="now-title">The current model, median and p90</h2><span>{current.samples.toLocaleString("en-US")} samples since the last model change</span></div>
-          <div className="table-pair">
-            <ErrorTable title="By sale size" groups={current.by_size_bucket} order={sizeOrder} />
-            <ErrorTable title="By main pool" groups={current.by_dex} />
-          </div>
+          {current.scoreboard ? (
+            <div className="table-pair">
+              <GroupTable title="By venue of the main pool" rows={current.scoreboard.by_venue} />
+              <GroupTable title="By sale size" rows={current.scoreboard.by_size_range} />
+            </div>
+          ) : (
+            <div className="table-pair">
+              <ErrorTable title="By sale size" groups={current.by_size_bucket} order={sizeOrder} />
+              <ErrorTable title="By main pool" groups={current.by_dex} />
+            </div>
+          )}
+          <p className="chart-readout">Groups with fewer than 20 samples show their count only.</p>
         </section>
       ) : null}
 
