@@ -84,6 +84,7 @@ export function RegistryView({ initial }: { initial: RegistryData | null }) {
           <p className="registry-meta">
             <span className="num">{live}</span> accounts live on devnet
             {keeper ? <> · last keeper cycle {ago(Date.parse(keeper.last_cycle_at.replace(" ", "T").replace(/\+00$/, "Z")), now)}{keeper.low_balance ? " · keeper balance low, updates paused" : ""}</> : null}
+            {data?.keeper_last_7_days ? <> · last 7 days: {data.keeper_last_7_days.confirmed.toLocaleString("en-US")} confirmed, {data.keeper_last_7_days.failed.toLocaleString("en-US")} failed</> : null}
             {" · "}program <a href={`https://solscan.io/account/${data.program_id}?cluster=devnet`} target="_blank" rel="noreferrer"><code>{shortAddress(data.program_id)}</code></a>
           </p>
         ) : null}
