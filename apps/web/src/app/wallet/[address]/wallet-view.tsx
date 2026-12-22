@@ -159,7 +159,7 @@ function Positions({ tokens }: { tokens: WalletToken[] }) {
                 <th scope="row">
                   <Link href={`/token/${token.mint}`}>
                     <strong>{token.symbol || shortAddress(token.mint)}</strong>
-                    <small>{token.name || shortAddress(token.mint, 6)}</small>
+                    <small>{token.name || shortAddress(token.mint, 6)}{token.exit_route && token.exit_route !== "direct" ? " · Two hop exit" : ""}</small>
                   </Link>
                 </th>
                 <td data-label="Paper value" className="num">{money(token.paper_usd)}</td>
