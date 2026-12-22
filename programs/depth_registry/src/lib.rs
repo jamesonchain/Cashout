@@ -33,22 +33,17 @@ pub mod depth_registry {
 
     pub fn upsert_depth(ctx: Context<UpsertDepth>, args: UpsertDepthArgs) -> Result<()> {
         ctx.accounts.validate_mint_owner()?;
-        validate_args(&args)?;
+        let mint = ctx.accounts.mint.key();
         let depth = &mut ctx.accounts.token_depth;
-
         // init_if_needed only creates an absent PDA. Existing state is never reset;
-        // all updates below preserve the stored mint and advance the version safely.
-        if depth.mint != Pubkey::default() {
-            require_keys_eq!(
-                depth.mint,
-                ctx.accounts.mint.key(),
-                RegistryError::MintMismatch
-            );
-            require!(
-                args.updated_slot >= depth.updated_slot,
-                RegistryError::OlderSlot
-            );
-        }
+        // check_update preserves the stored mint and advances the version safely.
+        let stored = Stored {
+            mint: depth.mint,
+            updated_slot: depth.updated_slot,
+            updated_unix: depth.updated_unix,
+            version: depth.version,
+        };
+        let next_version = check_update(&stored, &mint, &args)?;
 
         depth.mint = ctx.accounts.mint.key();
         depth.updated_slot = args.updated_slot;
@@ -58,10 +53,7 @@ pub mod depth_registry {
         depth.max_clean_exit_usd = args.max_clean_exit_usd;
         depth.confidence = args.confidence;
         depth.flags = args.flags;
-        depth.version = depth
-            .version
-            .checked_add(1)
-            .ok_or(RegistryError::VersionOverflow)?;
+        depth.version = next_version;
         depth.bump = ctx.bumps.token_depth;
 
         emit!(DepthUpdated {
@@ -75,21 +67,52 @@ pub mod depth_registry {
     }
 }
 
-fn validate_args(args: &UpsertDepthArgs) -> Result<()> {
-    require!(
-        args.spot_price_micro_usd > 0,
-        RegistryError::InvalidSpotPrice
-    );
-    require!(args.confidence <= 100, RegistryError::InvalidConfidence);
-    require!(
-        args.haircut_bps.iter().all(|value| *value <= 10_000),
-        RegistryError::InvalidHaircut
-    );
-    require!(
-        args.haircut_bps.windows(2).all(|pair| pair[1] >= pair[0]),
-        RegistryError::DecreasingHaircut
-    );
-    Ok(())
+/// The stored record an update is checked against. A default mint means a new account.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stored {
+    pub mint: Pubkey,
+    pub updated_slot: u64,
+    pub updated_unix: i64,
+    pub version: u64,
+}
+
+/// Every check on an update except the signer and mint owner, which the accounts enforce.
+/// Returns the version to store.
+pub fn check_update(
+    stored: &Stored,
+    mint: &Pubkey,
+    args: &UpsertDepthArgs,
+) -> core::result::Result<u64, RegistryError> {
+    if args.spot_price_micro_usd == 0 {
+        return Err(RegistryError::InvalidSpotPrice);
+    }
+    if args.confidence > 100 {
+        return Err(RegistryError::InvalidConfidence);
+    }
+    if args.haircut_bps.iter().any(|value| *value > 10_000) {
+        return Err(RegistryError::InvalidHaircut);
+    }
+    if args.haircut_bps.windows(2).any(|pair| pair[1] < pair[0]) {
+        return Err(RegistryError::DecreasingHaircut);
+    }
+    if args.updated_unix <= 0 {
+        return Err(RegistryError::InvalidTimestamp);
+    }
+    if stored.mint != Pubkey::default() {
+        if stored.mint != *mint {
+            return Err(RegistryError::MintMismatch);
+        }
+        if args.updated_slot < stored.updated_slot {
+            return Err(RegistryError::OlderSlot);
+        }
+        if args.updated_unix < stored.updated_unix {
+            return Err(RegistryError::OlderTimestamp);
+        }
+    }
+    stored
+        .version
+        .checked_add(1)
+        .ok_or(RegistryError::VersionOverflow)
 }
 
 #[derive(Accounts)]
@@ -205,11 +228,115 @@ pub enum RegistryError {
     OlderSlot,
     #[msg("Depth version overflowed")]
     VersionOverflow,
+    // New variants go last so existing error codes keep their numbers.
+    #[msg("An older timestamp cannot replace newer depth")]
+    OlderTimestamp,
+    #[msg("The update timestamp must be after the Unix epoch")]
+    InvalidTimestamp,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args() -> UpsertDepthArgs {
+        UpsertDepthArgs {
+            updated_slot: 100,
+            updated_unix: 1_800_000_000,
+            spot_price_micro_usd: 1_000_000,
+            haircut_bps: [10, 50, 200, 900],
+            max_clean_exit_usd: 25_000,
+            confidence: 80,
+            flags: 0,
+        }
+    }
+
+    #[test]
+    fn updates_are_checked_against_the_stored_record() {
+        let mint = Pubkey::new_unique();
+        assert!(matches!(
+            check_update(&Stored::default(), &mint, &args()),
+            Ok(1)
+        ));
+        let stored = Stored {
+            mint,
+            updated_slot: 100,
+            updated_unix: 1_800_000_000,
+            version: 7,
+        };
+        assert!(matches!(check_update(&stored, &mint, &args()), Ok(8)));
+        assert!(matches!(
+            check_update(&stored, &Pubkey::new_unique(), &args()),
+            Err(RegistryError::MintMismatch)
+        ));
+        assert!(matches!(
+            check_update(
+                &stored,
+                &mint,
+                &UpsertDepthArgs {
+                    updated_slot: 99,
+                    ..args()
+                }
+            ),
+            Err(RegistryError::OlderSlot)
+        ));
+        assert!(matches!(
+            check_update(
+                &stored,
+                &mint,
+                &UpsertDepthArgs {
+                    updated_unix: 1_799_999_999,
+                    ..args()
+                }
+            ),
+            Err(RegistryError::OlderTimestamp)
+        ));
+        assert!(matches!(
+            check_update(
+                &stored,
+                &mint,
+                &UpsertDepthArgs {
+                    updated_unix: 0,
+                    ..args()
+                }
+            ),
+            Err(RegistryError::InvalidTimestamp)
+        ));
+        assert!(matches!(
+            check_update(
+                &Stored {
+                    version: u64::MAX,
+                    ..stored
+                },
+                &mint,
+                &args()
+            ),
+            Err(RegistryError::VersionOverflow)
+        ));
+        // Zero and the largest depth are both valid records.
+        assert!(matches!(
+            check_update(
+                &stored,
+                &mint,
+                &UpsertDepthArgs {
+                    max_clean_exit_usd: 0,
+                    ..args()
+                }
+            ),
+            Ok(8)
+        ));
+        assert!(matches!(
+            check_update(
+                &stored,
+                &mint,
+                &UpsertDepthArgs {
+                    max_clean_exit_usd: u64::MAX,
+                    ..args()
+                }
+            ),
+            Ok(8)
+        ));
+    }
 
     #[test]
     fn token_programs_are_always_allowed() {
